@@ -164,6 +164,8 @@ PAIRING_SCAN_FILE = "pairing-scan"
 PAIRING_SCAN_SECONDS = 120
 PAIRING_SCAN_MIN_SECONDS = 10
 PAIRING_SCAN_MAX_SECONDS = 600
+#: How much later than its longest a window may seem to end (the clock read when it was written, then now).
+PAIRING_SCAN_SLACK_SECONDS = 5
 
 
 class SealedCommand(dict):
@@ -1422,6 +1424,9 @@ class Bridge:
         except e2ee.PairingRefused as e:
             log.warning("pairing code not used: %s", e)
             return
+        # Public keys only, for the owner to compare with the page ("This browser's key", then "Device key").
+        log.info("asking to join the group of the admin key %s; this device's key is %s",
+                 e2ee.fingerprint(e2ee.parse_pairing_code(code).admin_key), e2ee.fingerprint(group.signature_key()))
         await self._send_join(body)
 
     async def _scan_for_pairing_code(self):
@@ -1442,10 +1447,12 @@ class Bridge:
             return
         except (OSError, ValueError, AttributeError):
             until = None
-        if not isinstance(until, (int, float)) or isinstance(until, bool):
+        now = self.clock()
+        # `e2ee-pair --scan` opens at most PAIRING_SCAN_MAX_SECONDS: a window ending later was not written by it.
+        if not isinstance(until, (int, float)) or isinstance(until, bool) \
+                or until - now > PAIRING_SCAN_MAX_SECONDS + PAIRING_SCAN_SLACK_SECONDS:
             self._end_scan(path, "the camera's pairing window could not be read; start it again")
             return
-        now = self.clock()
         if until != self._scan_until:
             self._scan_until, self._scan_said = until, set()
             log.info("looking for a pairing code with the camera for %d s", max(0, round(until - now)))
@@ -2013,7 +2020,9 @@ def _e2ee_pair(cfg: dict, code: str | None, scan_seconds: int | None = None) -> 
         print(f"pairing code refused: {e}", file=sys.stderr)
         return 2
     close_pairing_scan(cfg)  # the owner gave the code itself: the camera stops looking for one
-    print("the device asks to join the owner's encrypted group when it is next connected; confirm it on the page")
+    admin = e2ee.fingerprint(e2ee.parse_pairing_code(code).admin_key)
+    print(f"the device asks to join the owner's encrypted group when it is next connected; the code is from the key "
+          f"{admin}, which the page shows as \"This browser's key\": check they match, then confirm the device on the page")
     return 0
 
 

@@ -117,6 +117,14 @@ def pairing_code(secret: bytes, admin_key: bytes) -> str:
     return PAIRING_PREFIX + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
+def fingerprint(signature_key: bytes) -> str:
+    """A short form of a signature key, for the owner to compare with the page: the first 10 bytes of its SHA-256 as
+    five groups of four hex digits. The HipiMind page shows its own key ("This browser's key") and a device it added
+    ("Device key") the same way."""
+    digest = hashlib.sha256(signature_key).hexdigest()[:20]
+    return " ".join(digest[i:i + 4] for i in range(0, 20, 4))
+
+
 def pairing_id(secret: bytes) -> bytes:
     return hashlib.sha256(_PAIRING_ID_LABEL + secret).digest()[:PAIRING_ID_BYTES]
 
