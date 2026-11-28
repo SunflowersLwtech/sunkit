@@ -13,6 +13,8 @@ import logging
 import os
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -27,6 +29,7 @@ try:
 except ImportError:  # pragma: no cover
     Image = ImageDraw = None
 
+pairscan.available()  # loads the decoder, which pairscan imports only when needed
 zx = pairscan.zxingcpp
 SKIP = (zx is None or Image is None or e2ee.hm_seal is None or connector.websockets is None) \
     and os.environ.get("HM_SEAL_REQUIRED") != "1"
@@ -206,12 +209,44 @@ class EncryptionOffTest(unittest.IsolatedAsyncioTestCase):
 
 
 class _Records(logging.Handler):
+    """Every line the connector logs, DEBUG included (`run -v` logs at DEBUG)."""
+
     def __init__(self):
-        super().__init__(logging.INFO)
+        super().__init__(logging.DEBUG)
         self.lines = []
 
     def emit(self, record):
         self.lines.append(record.getMessage())
+
+
+#: Paths opened for writing while a test records them (`recording_writes`), from any thread: Python raises an
+#: "open" audit event for builtins.open, io.open, os.open and so tempfile, whatever the path.
+_writes: list[str] | None = None
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+def _audit(event, args):
+    if event != "open" or _writes is None:
+        return
+    path, mode, flags = args
+    if isinstance(path, int) or path is None:
+        return
+    writing = (isinstance(flags, int) and flags & _WRITE_FLAGS) or (isinstance(mode, str) and any(c in mode for c in "wax+"))
+    if writing:
+        _writes.append(os.path.abspath(os.fsdecode(path)))
+
+
+sys.addaudithook(_audit)  # an audit hook stays for the process; it records only while `_writes` is a list
+
+
+@contextlib.contextmanager
+def recording_writes():
+    global _writes
+    _writes = []
+    try:
+        yield _writes
+    finally:
+        _writes = None
 
 
 @unittest.skipIf(SKIP, "zxing-cpp, Pillow, websockets or the hm_seal binding is not installed")
@@ -230,7 +265,7 @@ class ScanBridgeTest(unittest.IsolatedAsyncioTestCase):
         logger = logging.getLogger("room_companion")
         level = logger.level
         logger.addHandler(self.records)
-        logger.setLevel(logging.INFO)
+        logger.setLevel(logging.DEBUG)
         self.addCleanup(logger.setLevel, level)
         self.addCleanup(logger.removeHandler, self.records)
 
@@ -256,8 +291,16 @@ class ScanBridgeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(part, logs, "a code's text was logged")
                 self.assertNotIn(part, wire, "a code's text went to HipiMind")
 
-    def assert_no_frame_on_disk(self):
-        for root, _, files in os.walk(self.cfg["e2ee"]["dir"]):
+    def assert_no_frame_on_disk(self, written: list[str]):
+        """Nothing was written outside the device's e2ee directory (its keys, its place in the group, the code it
+        took), and nothing in it is a JPEG. `written` is every path opened for writing, anywhere."""
+        home = os.path.abspath(self.cfg["e2ee"]["dir"])
+        self.assertTrue(any(p.startswith(home + os.sep) for p in written), "control: the device's own saves were seen")
+        for path in written:
+            if "__pycache__" in path.split(os.sep):
+                continue
+            self.assertTrue(path.startswith(home + os.sep), f"something was written to {path}")
+        for root, _, files in os.walk(home):
             for name in files:
                 with open(os.path.join(root, name), "rb") as f:
                     self.assertFalse(f.read(2) == b"\xff\xd8", f"a frame was written to {name}")
@@ -268,13 +311,14 @@ class ScanBridgeTest(unittest.IsolatedAsyncioTestCase):
         code = self.page.code()
         self.local.jpeg = room_frame(OTHER, code)
         hm.open_pairing_scan(self.cfg, 120)
-        join = await self.find(lambda m: m in self.joins())
-        self.assertIn(e2ee.unb64(e2ee.decode_body(join["body"])["id"]), self.page.codes,
-                      "the join request answers another code")
-        await self.until(lambda: self.bridge.group.last_seq is not None, what="the join request's number")
-        self.page.answer_joins()  # checks the MAC the code's secret made
-        await self.hub.push_new()
-        await self.until(lambda: self.bridge.group.status == "joined", what="joining")
+        with recording_writes() as written:
+            join = await self.find(lambda m: m in self.joins())
+            self.assertIn(e2ee.unb64(e2ee.decode_body(join["body"])["id"]), self.page.codes,
+                          "the join request answers another code")
+            await self.until(lambda: self.bridge.group.last_seq is not None, what="the join request's number")
+            self.page.answer_joins()  # checks the MAC the code's secret made
+            await self.hub.push_new()
+            await self.until(lambda: self.bridge.group.status == "joined", what="joining")
         self.assertFalse(os.path.exists(self.window), "the window stayed open after the code was read")
         self.assertFalse(os.path.exists(os.path.join(self.cfg["e2ee"]["dir"], hm.PAIRING_CODE_FILE)),
                          "the code was kept after it was used")
@@ -282,7 +326,10 @@ class ScanBridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.said("not a HipiMind pairing code was ignored"), 1)
         self.assertEqual(len(self.joins()), 1)
         self.assert_secret_kept(code)
-        self.assert_no_frame_on_disk()
+        self.assert_no_frame_on_disk(written)
+        # The two public keys the owner compares with the page: the admin's from the code, and this device's.
+        self.assertEqual(self.said(f"admin key {e2ee.fingerprint(self.page.key())}"), 1)
+        self.assertEqual(self.said(f"this device's key is {e2ee.fingerprint(self.bridge.group.signature_key())}"), 1)
 
     async def test_with_video_off_the_camera_is_not_read(self):
         await self.welcomed()
@@ -342,6 +389,20 @@ class ScanBridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.said("use e2ee-pair --code"), 1)
         self.assertEqual(self.joins(), [])
 
+    async def test_a_window_longer_than_the_longest_is_closed(self):
+        # e2ee-pair --scan opens at most 600 s; one ending in a day was not written by it.
+        await self.welcomed()
+        self.video(True)
+        self.local.jpeg = room_frame(self.page.code())
+        hm.write_secret(self.window, json.dumps({"until": time.time() + 100_000}))
+        await self.until(lambda: not os.path.exists(self.window), what="the window being closed")
+        self.assertEqual((self.local.snapshots, self.joins()), (0, []))
+        self.assertEqual(self.said("could not be read; start it again"), 1)
+        # Control: the longest window e2ee-pair opens is scanned.
+        hm.open_pairing_scan(self.cfg, hm.PAIRING_SCAN_MAX_SECONDS)
+        await self.find(lambda m: m in self.joins())
+        self.assertGreater(self.local.snapshots, 0)
+
     async def test_a_damaged_window_is_closed(self):
         await self.welcomed()
         self.video(True)
@@ -350,6 +411,35 @@ class ScanBridgeTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: not os.path.exists(self.window), what="the window being closed")
         self.assertEqual((self.local.snapshots, self.joins()), (0, []))
         self.assertEqual(self.said("could not be read; start it again"), 1)
+
+
+class LoadingTest(unittest.TestCase):
+    def test_the_connector_starts_without_loading_the_decoder(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        probe = ("import sys, room_companion.hipimind as h; a = 'zxingcpp' in sys.modules; "
+                 "h.pairscan.available(); print(a, 'zxingcpp' in sys.modules)")
+        out = subprocess.run([sys.executable, "-c", probe], cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr[-500:])
+        # Not at start; once asked for (control: it is installed here, as in CI).
+        self.assertEqual(out.stdout.split(), ["False", "True" if zx is not None else "False"])
+
+
+@unittest.skipIf(SKIP, "zxing-cpp, Pillow, websockets or the hm_seal binding is not installed")
+class FingerprintTest(unittest.TestCase):
+    def test_a_key_prints_as_the_page_prints_it(self):
+        # The HipiMind page's fingerprint() of the same key (apps/web/src/lib/roomE2ee/wire.ts) gives this.
+        self.assertEqual(e2ee.fingerprint(bytes(range(100, 132))), "e3e1 6780 becf 601d 55e4")
+
+    def test_e2ee_pair_with_a_code_prints_the_admin_key(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        secret, admin = os.urandom(e2ee.SECRET_BYTES), os.urandom(e2ee.SIGNATURE_KEY_BYTES)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = hm._e2ee_pair({"e2ee": {"enabled": True, "dir": d}}, e2ee.pairing_code(secret, admin))
+        self.assertEqual(rc, 0)
+        self.assertIn(e2ee.fingerprint(admin), out.getvalue())
+        self.assertNotIn(e2ee.b64(secret), out.getvalue())
 
 
 if __name__ == "__main__":  # pragma: no cover

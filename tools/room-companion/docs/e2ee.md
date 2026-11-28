@@ -219,7 +219,16 @@ is joined if the window ends without one. It needs the `scan` extra
   disk or sent anywhere, and nothing about the window reaches HipiMind. What a
   QR code says is never logged (a pairing code holds the one-time secret).
 - A device already in a group does not look (an admin removes it first), and
-  giving `--code` closes an open window.
+  giving `--code` closes an open window. A window that ends more than 600
+  seconds after it is read (which `--scan` never writes) is closed as damaged.
+- The camera takes the first pairing code it sees, so a code held up by someone
+  else would be taken too. When the device asks to join, it logs the
+  fingerprints of the admin key in the code and of its own key, in the form the
+  HipiMind page shows them ("This browser's key", and "Device key" once added):
+  `asking to join the group of the admin key e3e1 6780 becf 601d 55e4; this
+  device's key is …`. `e2ee-pair --code` prints the admin key's. The owner
+  checks they match before trusting the pairing; a fingerprint is the SHA-256
+  of the 32-byte signature key, first 10 bytes, in groups of four hex digits.
 
 **When the device leaves the group.** Its keys are deleted, and it sends nothing
 sealed until it is paired again, when:
