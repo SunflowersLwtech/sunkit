@@ -11,6 +11,19 @@ gg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gg)
 TZ = timezone(timedelta(hours=8))
 
+# 网关 11-29 起的映射（glm-guard.py 里的 GLM、TRIAL：auto 组，不经 zcode）和之前的 zcode 映射。没标 @zroute 的测试在 auto
+# 映射下跑。标 @zroute 的测的是 zcode 那条路（打开 zcode provider、搬别的组的 zcode 成员、按 ZCode 余量挑 Max 或 Trial、
+# 解除账号休息）：代码还在，auto 映射下走不到，zcode 路线留不留待负责人定，定之前照旧在 zcode 映射下测它
+AUTO_GLM, AUTO_TRIAL = dict(gg.GLM), dict(gg.TRIAL)
+ZGLM = {"claude-opus-5-5": "zcode/GLM-5.3", "claude-sonnet-5-5": "zcode/GLM-5.3", "claude-haiku-5-5": "zcode/GLM-5.3-Flash"}
+ZTRIAL = {"claude-opus-5-5": "zcode/GLM-5.3-Trial", "claude-sonnet-5-5": "zcode/GLM-5.3-Trial",
+          "claude-haiku-5-5": "zcode/GLM-5.3-Flash-Trial"}
+
+
+def zroute(test):
+    test.zroute = True
+    return test
+
 # 假 magpie：只认 group set <id> models+=/models-= 和 provider on|off <id>；给关着的 provider 加成员会被拒（真 magpie 对
 # 不认识的模型也是这样拒的），所以「先 provider on 再加成员」的顺序错了测试会红。
 # FAKE_FAIL 文件在：以文件内容开头的命令失败（空文件 = 每条都失败）；FAKE_NOOP 同样按开头匹配，命中的命令退出 0 却什么都不改。
@@ -148,6 +161,8 @@ class GlmGuard(unittest.TestCase):
         cls.srv.server_close()
 
     def setUp(self):
+        zr = getattr(getattr(self, self._testMethodName), "zroute", False)
+        gg.GLM, gg.TRIAL = (dict(ZGLM), dict(ZTRIAL)) if zr else (dict(AUTO_GLM), dict(AUTO_TRIAL))
         self.tmp = tempfile.mkdtemp()
         port = self.srv.server_address[1]
         for d in ("conf", "etc", "var"):
@@ -264,17 +279,14 @@ class GlmGuard(unittest.TestCase):
                          self.seat("m@x.com", 0, None, plan="max", week=(100, 50))]
         self.run_guard()
         g, z = self.groups()
-        # GLM 排在每个组所有 Claude 成员后面
-        self.assertEqual(g["claude-opus-5-5"], ["claude/claude-opus-5-5", "kiro/claude-opus-5.5", "zcode/GLM-5.3"])
-        self.assertEqual(g["claude-sonnet-5-5"][-1], "zcode/GLM-5.3")
-        self.assertEqual(g["claude-haiku-5-5"][-1], "zcode/GLM-5.3-Flash")
-        self.assertNotIn("off", z)
-        # zcode 先打开，再往组里加（关着的 provider 的成员 magpie 加不进去）
-        on = self.calls().index("provider on zcode")
-        self.assertTrue(all(i > on for i, c in enumerate(self.calls()) if "models+=" in c), self.calls())
+        # GLM（auto 组）排在每个组所有 Claude 成员后面；auto 组不经 zcode，zcode 照旧关着
+        self.assertEqual(g["claude-opus-5-5"], ["claude/claude-opus-5-5", "kiro/claude-opus-5.5", "group/auto-glm-5-3"])
+        self.assertEqual(g["claude-sonnet-5-5"][-1], "group/auto-glm-5-3")
+        self.assertEqual(g["claude-haiku-5-5"][-1], "group/auto-glm-5-3-flash")
+        self.assertTrue(z.get("off"))
         st = self.read_state()
         self.assertTrue(st["open"])
-        self.assertTrue(st["zcode_by_guard"])
+        self.assertFalse(st.get("zcode_by_guard"))
         self.assertEqual(st["since"], self.t)
         self.assertEqual(len(Fake.messages), 1)
         body, sender = Fake.messages[0]
@@ -288,6 +300,62 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(len(self.calls()), n)
         self.assertEqual(len(Fake.messages), 1)
+
+    @zroute
+    def test_zcode_route_turns_zcode_on_before_adding(self):
+        self.zroom()
+        self.all_low()
+        self.run_guard()
+        g, z = self.groups()
+        self.assertEqual(g["claude-opus-5-5"], ["claude/claude-opus-5-5", "kiro/claude-opus-5.5", "zcode/GLM-5.3"])
+        self.assertEqual(g["claude-sonnet-5-5"][-1], "zcode/GLM-5.3")
+        self.assertEqual(g["claude-haiku-5-5"][-1], "zcode/GLM-5.3-Flash")
+        self.assertNotIn("off", z)
+        # zcode 先打开，再往组里加（关着的 provider 的成员 magpie 加不进去）
+        on = self.calls().index("provider on zcode")
+        self.assertTrue(all(i > on for i, c in enumerate(self.calls()) if "models+=" in c), self.calls())
+        self.assertTrue(self.read_state()["zcode_by_guard"])
+
+    # ---- 11-29 起成员是 auto 组：不用开 zcode，不搬别的组的 zcode 成员，读回不要求 zcode 开着 ----
+    AUTO_ADDS = ["group set claude-opus-5-5 models+=group/auto-glm-5-3",
+                 "group set claude-sonnet-5-5 models+=group/auto-glm-5-3",
+                 "group set claude-haiku-5-5 models+=group/auto-glm-5-3-flash"]
+
+    def test_auto_members_leave_zcode_and_the_other_groups_alone(self):
+        self.zroom()
+        self.all_low()
+        self.assertEqual(self.run_guard(), 0, "the open's read-back wanted zcode on")
+        g, z = self.groups()
+        self.assertEqual(self.calls(), self.AUTO_ADDS)
+        self.assertTrue(z.get("off"), "turned zcode on for members that don't go through it")
+        for o in OTHERS:
+            self.assertEqual(g[o["id"]], o["members"], "took zcode out of %s with zcode staying off" % o["id"])
+        st = self.read_state()
+        self.assertTrue(st["open"])
+        self.assertFalse(st.get("zcode_by_guard"))
+        self.assertNotIn("stripped", st)
+        msg = Fake.messages[0][0]["content"]
+        self.assertNotIn("别的组", msg)
+        self.assertNotIn("zcode provider", msg)
+        # 关上：只拿掉 auto 成员，zcode 照旧关着，别的组照旧
+        n = len(self.calls())
+        self.t += 20 * 60
+        self.a_reset()
+        self.assertEqual(self.run_guard(), 0)
+        g, z = self.groups()
+        self.assertEqual(self.calls()[n:], [c.replace("models+=", "models-=") for c in self.AUTO_ADDS])
+        self.assertTrue(z.get("off"))
+        for o in OTHERS:
+            self.assertEqual(g[o["id"]], o["members"])
+        self.assertFalse(self.read_state()["open"])
+
+    def test_max_and_trial_share_one_auto_member(self):
+        # Max 和 Trial 映射到同一个 auto 组成员：守护在每个组管的只有这一个，读回不会把它数成两个
+        self.assertEqual(AUTO_GLM, {"claude-opus-5-5": "group/auto-glm-5-3", "claude-sonnet-5-5": "group/auto-glm-5-3",
+                                    "claude-haiku-5-5": "group/auto-glm-5-3-flash"})
+        self.assertEqual(AUTO_TRIAL, AUTO_GLM)
+        for gid, m in AUTO_GLM.items():
+            self.assertEqual(gg.managed(gid), [m])
 
     def history_burn(self, per_seat, c_reset_min=120):
         """三个座位最近 40 分钟各匀速涨 per_seat（每 10 分钟一个点），a、b 2 小时后重置，c 按 c_reset_min"""
@@ -323,20 +391,23 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def opened(self, minutes_ago, zcode_by_guard=True):
-        """守护打开着的样子；zcode 是守护打开的，别的组里的 zcode 成员也已经被它拿掉、记在 state 里"""
-        self.providers(zcode_off=False)
+        """守护打开着的样子。zcode 映射下：zcode 是守护打开的，别的组里的 zcode 成员也已经被它拿掉、记在 state 里。auto 映射
+        下守护不碰 zcode：zcode 关着、别的组原样。zcode_by_guard=False：zcode 是别人开着的，别的组原样"""
+        zr = gg.GLM == ZGLM
+        self.providers(zcode_off=zcode_by_guard and not zr)
         d = self.load("conf/providers.json")
         stripped = []
         for g in d["groups"]:
             if g["id"] in gg.GLM:
                 g["members"].append(gg.GLM[g["id"]])
-            elif zcode_by_guard and (g["id"], next((m for m in g["members"] if m.startswith("zcode/")), None)) in STRIPPED:
+            elif zr and zcode_by_guard and (g["id"], next((m for m in g["members"] if m.startswith("zcode/")), None)) \
+                    in STRIPPED:
                 m = next(m for m in g["members"] if m.startswith("zcode/"))
                 i = g["members"].index(m)
                 stripped.append({"group": g["id"], "member": m, "after": g["members"][i - 1] if i else None, "at": i})
                 g["members"].remove(m)
         self.dump("conf/providers.json", d)
-        self.state(open=True, since=self.t - minutes_ago * 60, zcode_by_guard=zcode_by_guard,
+        self.state(open=True, since=self.t - minutes_ago * 60, zcode_by_guard=zr and zcode_by_guard,
                    **({"stripped": stripped} if stripped else {}))
         self.zroom()
 
@@ -354,9 +425,12 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         g, z = self.groups()
         for gid in gg.GLM:
-            self.assertFalse(any(m.startswith("zcode/") for m in g[gid]), g[gid])
+            self.assertEqual(g[gid], [m for m in g[gid] if m.startswith(("claude/", "kiro/"))], g[gid])
+        # 只拿掉 auto 组成员；zcode 不是守护开的，不关、也不用放回别的组
+        self.assertEqual(self.calls(), ["group set claude-opus-5-5 models-=group/auto-glm-5-3",
+                                        "group set claude-sonnet-5-5 models-=group/auto-glm-5-3",
+                                        "group set claude-haiku-5-5 models-=group/auto-glm-5-3-flash"])
         self.assertTrue(z.get("off"))
-        self.assertEqual(self.calls()[-1], "provider off zcode")
         st = self.read_state()
         self.assertFalse(st["open"])
         self.assertFalse(st["zcode_by_guard"])
@@ -372,14 +446,14 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertFalse(self.read_state()["open"])
         g, _ = self.groups()
-        self.assertNotIn("zcode/GLM-5.3", g["claude-opus-5-5"])
+        self.assertNotIn("group/auto-glm-5-3", g["claude-opus-5-5"])
 
     def test_close_leaves_zcode_on_when_someone_else_turned_it_on(self):
         self.opened(20, zcode_by_guard=False)
         Fake.cards[:] = [self.seat("a@x.com", 2, 300), self.seat("b@x.com", 95, 100), self.seat("c@x.com", 96, 100)]
         self.run_guard()
         g, z = self.groups()
-        self.assertNotIn("zcode/GLM-5.3", g["claude-opus-5-5"])
+        self.assertNotIn("group/auto-glm-5-3", g["claude-opus-5-5"])
         self.assertNotIn("off", z)
         self.assertNotIn("provider off zcode", self.calls())
         self.assertEqual(g["frontier"], FRONTIER)  # zcode 不是守护打开的：别的组一直没动过
@@ -402,7 +476,7 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_closed_takes_out_glm_added_by_hand(self):
-        self.providers(zcode_off=True, extra=["zcode/GLM-5.3"])
+        self.providers(zcode_off=True, extra=["group/auto-glm-5-3"])
         self.state(open=False, since=0)
         Fake.cards[:] = [self.seat("a@x.com", 30, 120), self.seat("b@x.com", 5, 200), self.seat("c@x.com", 20, 60)]
         self.run_guard()
@@ -597,6 +671,7 @@ class GlmGuard(unittest.TestCase):
         Fake.cards[:] = [self.seat("a@x.com", 2, 300), self.seat("b@x.com", 99, 100), self.seat("c@x.com", 99, 100)]
 
     # ---- 半途失败后 zcode 归谁 ----
+    @zroute
     def test_half_finished_open_still_turns_zcode_off_on_close(self):
         # provider on zcode 成功、接着往 claude-* 加成员失败：这轮记失败；下一轮 zcode 已开着、只加组；关上时 zcode 也要关回
         self.zroom()
@@ -619,6 +694,7 @@ class GlmGuard(unittest.TestCase):
         self.assertTrue(z.get("off"), "zcode left on after the close: %s" % z)
         self.assertEqual(self.calls()[-1], "provider off zcode")
 
+    @zroute
     def test_half_finished_open_turns_zcode_back_off_when_seats_recover(self):
         # 同样半途失败，但重试前座位就回来了：守护一直是关着的，对账时把自己打开的 zcode 关回，不发切换消息
         self.zroom()
@@ -635,6 +711,7 @@ class GlmGuard(unittest.TestCase):
         self.assertFalse(self.read_state()["open"])
         self.assertEqual(len(Fake.messages), 1)  # 只有那条「切换失败」
 
+    @zroute
     def test_failed_close_lets_go_of_zcode_once_it_is_off(self):
         # 关上时 provider off zcode 成功，但读回发现组里还有 GLM（CLI 退出 0 却没改）：这轮记失败。zcode 已经不归守护管了：
         # 之后有人手动打开 zcode，守护补完关上时不能把它关掉
@@ -664,7 +741,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertTrue(self.read_state()["open"], "an unread seat was counted as room")
         g, _ = self.groups()
-        self.assertEqual(g["claude-opus-5-5"][-1], "zcode/GLM-5.3")
+        self.assertEqual(g["claude-opus-5-5"][-1], "group/auto-glm-5-3")
         self.assertIn("c@x.com：读不到", Fake.messages[0][0]["content"])
 
     def test_seat_whose_window_restarted_is_room_not_unread(self):
@@ -739,6 +816,7 @@ class GlmGuard(unittest.TestCase):
             z.pop("off", None)
         self.dump("conf/providers.json", d)
 
+    @zroute
     def test_open_takes_zcode_out_of_the_other_groups_first(self):
         # zcode 关着、由守护打开：先把别的组里的 zcode 成员拿掉（models-= 不看 provider 开没开），再 provider on
         self.zroom()
@@ -758,6 +836,7 @@ class GlmGuard(unittest.TestCase):
         self.assertTrue(max(strips) < on, "zcode turned on before the other groups lost it: %s" % calls)
         self.assertIn("frontier、auto-glm-5-3、auto-glm-5-3-flash", Fake.messages[0][0]["content"])
 
+    @zroute
     def test_close_puts_the_other_groups_back_as_they_were(self):
         self.opened(20)
         g, _ = self.groups()
@@ -774,6 +853,7 @@ class GlmGuard(unittest.TestCase):
         self.assertFalse(self.read_state().get("stripped"))
         self.assertIn("放回原位", Fake.messages[0][0]["content"])
 
+    @zroute
     def test_zcode_already_on_leaves_the_other_groups_alone(self):
         # zcode 是别人开着的：别的组本来就在用它，守护打开时不去动
         self.zroom()
@@ -788,6 +868,7 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual([c for c in self.calls() if "models-=" in c], [])
         self.assertFalse(self.read_state().get("zcode_by_guard"))
 
+    @zroute
     def test_member_with_its_own_settings_is_left_alone(self):
         # 拿掉会丢设置（成员上挂着规则）或会把组拿空（magpie 不让）的，不拿，日志和消息里写出来
         self.zroom()
@@ -807,6 +888,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("没拿掉", msg)
         self.assertIn("glm-only", msg)
 
+    @zroute
     def test_member_put_back_once_zcode_is_on_again(self):
         # 开着期间有人把 zcode 关了，座位恢复时守护关上：放回成员要 zcode 开着，这时放不回，记着、不报失败；
         # zcode 已经不是守护开着的了，之后有人再打开它，守护把成员放回原位，不去关 zcode
@@ -827,6 +909,7 @@ class GlmGuard(unittest.TestCase):
         self.assertFalse(self.read_state().get("stripped"))
         self.assertNotIn("off", z, "turned off a zcode someone else turned on")
 
+    @zroute
     def test_half_finished_strip_is_still_put_back(self):
         # 拿 frontier 的成员成功、拿 auto-glm-5-3 的失败：这轮记失败，但 frontier 那条要已经记下；下一轮补完打开，关上时都放回
         self.zroom()
@@ -849,6 +932,7 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual(g["auto-glm-5-3"], GLM53)
         self.assertTrue(z.get("off"))
 
+    @zroute
     def test_put_back_is_read_back(self):
         # 放回成员的命令退出 0 却没改：读回要抓到，记失败；那个成员还记着，以后再放
         self.opened(20)
@@ -860,6 +944,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("frontier", [e["group"] for e in self.read_state().get("stripped") or []])
 
     # ---- 复审第二轮记下的测试缺口 ----
+    @zroute
     def test_two_zcode_members_go_back_in_their_order(self):
         # 一个组里连着两个 zcode 成员：拿掉时都记成「排在 zed 后面」，放回要倒着放，次序才对
         self.zroom()
@@ -877,6 +962,7 @@ class GlmGuard(unittest.TestCase):
         g, _ = self.groups()
         self.assertEqual(g["frontier"], two, "frontier's zcode members came back out of order")
 
+    @zroute
     def test_open_read_back_catches_a_group_still_holding_zcode(self):
         # 拿 frontier 的 zcode 成员那条退出 0 却没改：打开的读回要抓到（zcode 已开着，frontier 还能用到它），记失败
         self.zroom()
@@ -897,6 +983,7 @@ class GlmGuard(unittest.TestCase):
         self.assertNotIn("zcode/GLM-5.3", g["frontier"])
         self.assertTrue(self.read_state()["open"])
 
+    @zroute
     def test_provider_off_is_read_back(self):
         # 关上时 provider off 退出 0 却没关上：读回要抓到、记失败；zcode 仍算守护开着的，下一轮再关
         self.opened(20)
@@ -971,6 +1058,7 @@ class GlmGuard(unittest.TestCase):
              "claude-haiku-5-5": ["zcode/GLM-5.3-Flash"]}
     NONE = {"claude-opus-5-5": [], "claude-sonnet-5-5": [], "claude-haiku-5-5": []}
 
+    @zroute
     def test_week_used_up_opens_with_trial(self):
         # 11-01 20:09 的样子：ZCode Max 周额度 0%（11-06 才重置），座位全满。不加 GLM-5.3，改加免费 Trial
         self.trial_on()
@@ -988,6 +1076,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("zcode/GLM-5.3-Trial", msg)
         self.assertNotIn("兜底已空", msg)
 
+    @zroute
     def test_5h_used_up_opens_with_trial(self):
         self.trial_on()
         self.history(self.zhist(five=0, five_reset_min=120, week=60))
@@ -995,6 +1084,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.zcode_members(), self.TRIALS, "added a Max member with its 5 hours used up")
 
+    @zroute
     def test_trial_used_up_too_does_not_open(self):
         # Max 周额度和两个 Trial 桶都用完：什么都不加、不开 zcode、不动别的组，消息里明说兜底已空，下一轮不重复发
         self.trial_on()
@@ -1015,6 +1105,7 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         self.assertEqual(len(Fake.messages), 1)
 
+    @zroute
     def test_haiku_keeps_flash_trial_when_glm53_trial_is_spent(self):
         # 两个 Trial 是各自的桶：GLM-5.3-Trial 用完、Flash-Trial 还有，haiku 照样加 Flash-Trial，opus、sonnet 什么都不加
         self.trial_on()
@@ -1026,6 +1117,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("兜底已空", msg.splitlines()[0])
         self.assertIn("claude-opus-5-5", msg.splitlines()[0])
 
+    @zroute
     def test_max_with_room_is_still_used_first(self):
         # Max 还有余量就照旧用 Max（Trial 每天额度小，留着）
         self.history(self.zhist(five=70, week=60))
@@ -1033,6 +1125,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.zcode_members(), self.MAXES)
 
+    @zroute
     def test_account_magpie_no_longer_reads_does_not_count(self):
         # 旧账号 3 天前就不再读了、它的窗口都过了重置时间：不能把它当成有余量的 Max 或 Trial
         self.trial_on()
@@ -1045,6 +1138,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.calls(), [], "counted a dropped ZCode account as room")
 
+    @zroute
     def test_window_past_its_reset_is_room_again(self):
         # 周额度读数是 0%，但重置时间已经过了、magpie 还没再读（zcode 关着不读）：周额度已经重新开始，用 Max
         self.history(self.zhist(week=0, week_reset_min=-10))
@@ -1052,6 +1146,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.zcode_members(), self.MAXES)
 
+    @zroute
     def test_open_swaps_to_trial_when_max_runs_out(self):
         # 开着、用的是 Max；ZCode 开着后卡片读到周额度用完（比历史里那个旧读数新）：换成 Trial，先加后拿，zcode 一直开着
         self.trial_on()
@@ -1076,6 +1171,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("改用", first)
         self.assertIn("Trial", first)
 
+    @zroute
     def test_open_goes_empty_then_back_when_trial_resets(self):
         self.trial_on()
         self.history(self.zhist(week=0))
@@ -1107,6 +1203,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("Trial", Fake.messages[2][0]["content"].splitlines()[0])
         self.assertNotIn("兜底已空", Fake.messages[2][0]["content"].splitlines()[0])
 
+    @zroute
     def test_close_takes_out_the_trial_members(self):
         self.trial_on()
         self.history(self.zhist(week=0))
@@ -1122,6 +1219,7 @@ class GlmGuard(unittest.TestCase):
         self.assertTrue(z.get("off"))
         self.assertIn("已自动关上", Fake.messages[-1][0]["content"].splitlines()[0])
 
+    @zroute
     def test_closed_takes_out_a_trial_member_added_by_hand(self):
         self.providers(zcode_off=False, extra=["zcode/GLM-5.3-Trial"])
         self.state(open=False, since=0)
@@ -1131,6 +1229,7 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual(g["claude-opus-5-5"], ["claude/claude-opus-5-5", "kiro/claude-opus-5.5"])
         self.assertEqual(Fake.messages, [])
 
+    @zroute
     def test_gift_not_started_is_not_room(self):
         # 卡片上的 Trial 只是一行字（赠送套餐还没生效）：不算余量；Max 周额度也用完 → 兜底已空
         self.trial_on()
@@ -1143,6 +1242,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("兜底已空", Fake.messages[0][0]["content"].splitlines()[0])
 
     # ---- 复审第一轮 A：读不到、读数不全、看不懂，都算不知道 ----
+    @zroute
     def test_no_zcode_reading_adds_nothing(self):
         # 卡片和历史里都没有 ZCode：不加 GLM-5.3，也不开 zcode、不动别的组，消息说读不到
         self.all_low()
@@ -1152,6 +1252,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("读不到 ZCode 余量", msg.splitlines()[0])
         self.assertEqual(Fake.unrests, [])
 
+    @zroute
     def test_weekly_missing_is_not_max(self):
         # 只有 5 hours 有读数（Weekly 缺，插件改名也是这样）：不算 Max 有余量，改用有读数的 Trial
         self.trial_on()
@@ -1162,6 +1263,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.zcode_members(), self.TRIALS, "a missing Weekly reading read as room")
 
+    @zroute
     def test_card_window_without_used_is_no_reading(self):
         # 卡片上 Weekly 没有 used：不是读数（不是 100% 剩余）；Trial 桶也用完 → 什么都不加
         self.providers(zcode_off=False)
@@ -1173,6 +1275,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.zcode_members(), self.NONE, "a Weekly window with no 'used' read as 100% left")
 
+    @zroute
     def test_unparseable_reading_is_no_reading(self):
         # 历史点 left 不是数：不让整轮崩掉（不然既开不了也关不了）；那个窗口算没读数，用 Trial
         self.trial_on()
@@ -1185,6 +1288,7 @@ class GlmGuard(unittest.TestCase):
         with open(self.tmp + "/var/log") as f:
             self.assertIn("closed -> open", f.read())
 
+    @zroute
     def test_history_uses_the_newest_point(self):
         # 真实历史一个窗口几百个点：最旧的是周初（剩 100%），最新的是 0%。要按最新的判，用 Trial
         self.trial_on()
@@ -1198,6 +1302,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.zcode_members(), self.TRIALS, "judged by an old point, not the newest")
 
+    @zroute
     def test_swap_read_back_sees_the_old_member_still_there(self):
         # 开着、组里是 Max；周额度用完要换 Trial，可「models-= Max」退出 0 却没生效：读回要抓到，记失败
         self.trial_on()
@@ -1228,6 +1333,7 @@ class GlmGuard(unittest.TestCase):
                 "key": "zcode@otmrzlm7",
                 "error": "ZCode: [1310][您已达到每周/每月使用上限，您的限额将在 2026-11-06 13:13:55 重置。][x]"}
 
+    @zroute
     def test_cap_rest_is_lifted_after_trial_goes_in(self):
         # 11-02 01:10 的样子：Max 周额度用完，账号因 1310 歇到 11-06；Trial 桶满。加 Trial，组对齐之后解除账号休息
         self.trial_on()
@@ -1247,6 +1353,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("unrest zcode@otmrzlm7: lifted (was rate until", log)
         self.assertIn("[1310]", log)
 
+    @zroute
     def test_no_lift_without_a_rest_in_the_log(self):
         # 日志里没有这个账号歇着的记录：不知道为什么歇、歇没歇，就不解除（只解除确认是 Max 周额度上限造成的）
         self.trial_on()
@@ -1259,6 +1366,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(Fake.unrests, [], "lifted a rest the log never showed")
 
+    @zroute
     def test_steady_round_lifts_when_the_log_says_rested_again(self):
         # 开着、组里已是 Trial；之后有请求让账号又歇了（日志里看得到）：这一轮解除，只写日志、不发消息
         self.trial_on()
@@ -1276,6 +1384,7 @@ class GlmGuard(unittest.TestCase):
         with open(self.tmp + "/var/log") as f:
             self.assertIn("unrest zcode@otmrzlm7: lifted", f.read().splitlines()[-1])
 
+    @zroute
     def test_later_record_without_rest_means_not_resting(self):
         # 先歇过、后来又答过（最新一条没有 rest）：不在歇，稳定的一轮不去解除
         self.trial_on()
@@ -1288,6 +1397,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(Fake.unrests, [], "an old rest, cleared by a later answer, was lifted")
 
+    @zroute
     def test_restricted_account_is_neither_lifted_nor_used(self):
         # 风控（3012，why=restricted）：守护不解除（只有 ZCode 客服能解），也不加它的成员，消息说清楚
         self.trial_on()
@@ -1302,6 +1412,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("兜底已空", msg.splitlines()[0])
         self.assertIn("风控", msg)
 
+    @zroute
     def test_risk_control_keeps_the_whole_account_out_wherever_it_is_filed(self):
         # magpie 把 3012 记在账号上；万一记在某个条目上（key 带 /模型），守护照样整个账号都不用：读数说 Max 有余量也不加
         self.history(self.zhist(stale=False))
@@ -1313,6 +1424,7 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual(self.calls(), [], "used a ZCode account under risk control")
         self.assertIn("风控", Fake.messages[0][0]["content"])
 
+    @zroute
     def test_cap_rest_skips_max_even_when_readings_say_room(self):
         # 读数说 Max 有余量，可账号刚因上限被歇：Max 显然被拒过，用 Trial（解除后 Max 会再被拒、又把账号歇掉）
         self.trial_on()
@@ -1322,6 +1434,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.zcode_members(), self.TRIALS, "added the Max member of an account resting for its cap")
 
+    @zroute
     def test_max_never_lifts_a_rest(self):
         self.trial_on()
         self.zroom()
@@ -1330,6 +1443,7 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual(self.zcode_members(), self.MAXES)
         self.assertEqual(Fake.unrests, [])
 
+    @zroute
     def test_failed_lift_is_reported_not_fatal(self):
         # 解除失败（网页 key 不对 → 401）：这一轮照样算成功、Trial 留在组里，消息说 Trial 暂时到不了
         self.trial_on()
@@ -1346,6 +1460,7 @@ class GlmGuard(unittest.TestCase):
 
 
     # ---- Trial 开关（默认关）、只解除 Max 周额度上限造成的账号休息、限频 ----
+    @zroute
     def test_trial_is_off_by_default(self):
         # 开关不在：Max 用完、Trial 桶满、账号因 1310 歇着，也什么都不加、不解除，消息说兜底已空、Trial 没开、怎么打开
         self.history(self.zhist(week=0, stale=False))
@@ -1361,6 +1476,7 @@ class GlmGuard(unittest.TestCase):
         with open(self.tmp + "/var/log") as f:
             self.assertIn("trial=off", f.read())
 
+    @zroute
     def test_switching_trial_off_takes_trial_out(self):
         self.trial_on()
         self.history(self.zhist(week=0, stale=False))
@@ -1379,6 +1495,7 @@ class GlmGuard(unittest.TestCase):
         self.assertTrue(self.read_state()["open"])
         self.assertIn("兜底已空", Fake.messages[-1][0]["content"].splitlines()[0])
 
+    @zroute
     def test_account_rest_counts_as_no_room(self):
         # 读数说 Max 有余量，可账号在 magpie 里歇着（Max 被拒过）：不加 Max（开关关着也不加 Trial），消息说账号歇到什么时候
         self.history(self.zhist(stale=False))
@@ -1390,6 +1507,7 @@ class GlmGuard(unittest.TestCase):
         self.assertIn("兜底已空", msg.splitlines()[0])
         self.assertIn("歇到", msg)
 
+    @zroute
     def test_trial_entry_rest_is_not_lifted(self):
         # 歇的是 GLM-5.3-Trial 条目自己（key 带 /模型）：不解除，哪怕错误和时间像周额度上限；opus、sonnet 不加它，haiku 的
         # Flash-Trial 照样加
@@ -1409,6 +1527,7 @@ class GlmGuard(unittest.TestCase):
             self.assertEqual(self.zcode_members(), dict(self.NONE, **{"claude-haiku-5-5": ["zcode/GLM-5.3-Flash-Trial"]}))
             self.t += 300
 
+    @zroute
     def test_other_account_rests_are_not_lifted(self):
         # 账号级、但不是 Max 周额度上限：认证错，或 1310 的 until 对不上周额度的重置（月上限）。不解除，Trial 到不了就不加
         self.trial_on()
@@ -1428,6 +1547,7 @@ class GlmGuard(unittest.TestCase):
             self.assertIn("守护只解除", Fake.messages[0][0]["content"])
             self.t += 300
 
+    @zroute
     def test_lift_is_rate_limited(self):
         # 每次打开一次，之后同一次打开里最多每小时一次（只算真解除了的）；关上再打开又能解一次
         self.trial_on()
@@ -1460,6 +1580,7 @@ class GlmGuard(unittest.TestCase):
 
 
     # ---- 复审增量：错误码按词认、过期的休息、web key 不上命令行、昨天的压缩日志 ----
+    @zroute
     def test_request_id_digits_are_not_an_error_code(self):
         # 复审 v8：周额度上限（1310）的休息，请求 id 里碰巧连着 3012（11-03 01:25:12 的请求）：不是风控。开关关时消息不说
         # 「风控挡住」；开关开时照样加 Trial、解除一次
@@ -1485,6 +1606,7 @@ class GlmGuard(unittest.TestCase):
                 self.assertEqual(self.calls(), [])
             self.t += 300
 
+    @zroute
     def test_expired_rest_is_not_a_rest(self):
         # 复审 v9：最新一条记录还带着 rest，可 until 已经过了（周额度已重置、之后没人问过）：不算在歇，Max 有余量就用
         self.history(self.zhist(stale=False))
@@ -1493,6 +1615,7 @@ class GlmGuard(unittest.TestCase):
         self.run_guard()
         self.assertEqual(self.zcode_members(), self.MAXES, "an expired rest kept Max out")
 
+    @zroute
     def test_web_key_never_on_a_command_line_or_in_the_log(self):
         # 复审 v10：真解除一次时，所有子进程的参数里都没有 MAGPIE_WEB_KEY 的值（同机别的用户 ps 看得见），日志和消息里也没有
         self.trial_on()
@@ -1518,6 +1641,7 @@ class GlmGuard(unittest.TestCase):
             self.assertNotIn(WEBKEY, f.read())
         self.assertFalse(any(WEBKEY in m[0]["content"] for m in Fake.messages))
 
+    @zroute
     def test_yesterdays_gzipped_log_is_read(self):
         # 过了午夜 magpie 把昨天的日志压成 .jsonl.gz；今天还没有含 ZCode 的记录时，账号歇着要从昨天那份里读出来
         at = self.t - 20 * 3600
@@ -1575,12 +1699,15 @@ class GlmGuard(unittest.TestCase):
         self.assertNotIn("routing log unreadable", log, "a broken %s .gz made every account's rest unknown" % kind)
         self.assertIn("routing log %s read in part: %s " % (name, want.__name__), log)
 
+    @zroute
     def test_gz_with_bad_deflate_data_is_read_in_part(self):
         self.check_broken_gz_read_in_part("zlib")
 
+    @zroute
     def test_truncated_gz_is_read_in_part(self):
         self.check_broken_gz_read_in_part("eof")
 
+    @zroute
     def test_gz_with_bad_crc_is_read_in_part(self):
         self.check_broken_gz_read_in_part("crc")
 
@@ -1612,12 +1739,15 @@ class GlmGuard(unittest.TestCase):
         self.assertEqual(self.calls(), [], "lines before the break dropped: Max added to a resting account (%s)" % kind)
         self.assertIn("歇到", Fake.messages[0][0]["content"])
 
+    @zroute
     def test_rest_before_break_kept_zlib(self):
         self.check_rest_before_break_is_kept("zlib")
 
+    @zroute
     def test_rest_before_break_kept_eof(self):
         self.check_rest_before_break_is_kept("eof")
 
+    @zroute
     def test_rest_before_break_kept_crc(self):
         self.check_rest_before_break_is_kept("crc")
 
