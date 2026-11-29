@@ -1,0 +1,11 @@
+{
+  "name": "ppt-deck",
+  "version": "1.0.0",
+  "description": "Short designed decks delivered as an editable PPTX plus a PDF with the same layout, drawn from one coordinate table: HTML printed by headless Chrome for the PDF, native python-pptx objects for the PPTX (text boxes, connectors, SVG icons with PNG fallback). Text measured with the real fonts before writing, PPTX checked in LibreOffice with no network, prompts for text-free AI line-art illustrations.",
+  "author": {
+    "name": "SunflowersLwtech"
+  },
+  "repository": "https://github.com/SunflowersLwtech/sunkit",
+  "keywords": ["pptx", "pdf", "slides", "pitch-deck", "python-pptx", "illustration"],
+  "skills": "./skills/"
+}
