@@ -68,11 +68,14 @@ ROUTING = os.environ.get("GG_ROUTING", CONF + "/routing")         # magpie 的 r
 WEB = os.environ.get("GG_WEB", "http://127.0.0.1:3430")            # magpie 网页（容器里），解除账号休息用
 WEB_COOKIE = os.environ.get("GG_WEB_COOKIE", "magpie_web_3430")
 
-GLM = {"claude-opus-5-5": "zcode/GLM-5.3", "claude-sonnet-5-5": "zcode/GLM-5.3",
-       "claude-haiku-5-5": "zcode/GLM-5.3-Flash"}
+# 2026-11-29：改成 auto 组。zcode provider 这条路走不通（magpie 报 knows no model zcode/GLM-5.3，
+# 同时 @magpie-community/opencode-zed-auth 因 Zed 登录过期在 provider.models 上报错），
+# auto/glm-5.3 解析成 group/auto-glm-5-3，成员是 workbuddy/trae-cn 的 glm-5.3，实测能加进组。
+GLM = {"claude-opus-5-5": "group/auto-glm-5-3", "claude-sonnet-5-5": "group/auto-glm-5-3",
+       "claude-haiku-5-5": "group/auto-glm-5-3-flash"}
 # Max 用完时改加的免费 Start Plan 成员：每个都有自己的每日桶（卡片和历史里叫「GLM-5.3-Trial · ZCode Start Plan」）
-TRIAL = {"claude-opus-5-5": "zcode/GLM-5.3-Trial", "claude-sonnet-5-5": "zcode/GLM-5.3-Trial",
-         "claude-haiku-5-5": "zcode/GLM-5.3-Flash-Trial"}
+TRIAL = {"claude-opus-5-5": "group/auto-glm-5-3", "claude-sonnet-5-5": "group/auto-glm-5-3",
+         "claude-haiku-5-5": "group/auto-glm-5-3-flash"}
 GLM_PROVIDER = "zcode"
 PLAN_WINDOWS = ("5 hours", "Weekly")   # GLM Coding Max 的两个窗口，Max 成员要两个都有余量
 ZEMPTY = 2.0            # ZCode 窗口剩不到这么多 % 算用完
@@ -458,7 +461,12 @@ def unrest(user):
 
 def managed(gid):
     """守护在组 gid 里管的成员：Max 的和 Trial 的"""
-    return [GLM[gid], TRIAL[gid]]
+    return sorted(set([GLM[gid], TRIAL[gid]]))
+
+
+def zneeded(use):
+    """这轮要加的成员里有没有必须打开 zcode provider 的（2026-11-29 改走 auto/ 组后没有）"""
+    return any((v or "").startswith(GLM_PROVIDER + "/") for v in use.values())
 
 
 def wanted(want_open, picks):
@@ -523,7 +531,7 @@ def plan(prov, use, state):
     cmds, missing, kept, strips = [], [], [], {}
     active = any(use.values())
     zoff = provider_off(prov, GLM_PROVIDER)
-    if active and (zoff or state.get("zcode_by_guard")):
+    if active and zneeded(use) and (zoff or state.get("zcode_by_guard")):
         left = {}
         for gid, m, ok in holders(prov):
             if not ok:
@@ -535,7 +543,7 @@ def plan(prov, use, state):
             strips[tuple(c)] = {"group": gid, "member": m, "after": ms[i - 1] if i else None, "at": i}
             ms.pop(i)
             cmds.append(c)
-    if active and zoff:
+    if active and zoff and zneeded(use):
         cmds.append(["provider", "on", GLM_PROVIDER])
     for gid in GLM:
         ms = members(prov, gid)
@@ -562,6 +570,8 @@ def aligned(prov, use, state=None, restored=()):
             return False
     zoff = provider_off(prov, GLM_PROVIDER)
     if any(use.values()):
+        if not zneeded(use):
+            return True
         return not zoff and not (state.get("zcode_by_guard") and any(ok for _, _, ok in holders(prov)))
     return not any(not zoff or e["group"] in restored for e in owed(prov, state))
 
