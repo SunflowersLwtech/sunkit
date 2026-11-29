@@ -21,7 +21,10 @@ font files along with the PPTX.
 Choosing files: `DECK_LATIN_REGULAR` / `DECK_LATIN_BOLD` / `DECK_CJK_REGULAR` / `DECK_CJK_BOLD`
 take a path, with `#N` for a face inside a `.ttc`. Without them fontconfig picks (`fc-match`), and
 when the family is missing it silently picks something else (DejaVu Sans on a stock Linux box). Read
-the `font:` lines the build prints before trusting a layout.
+the `font:` lines the build prints before trusting a layout. A Latin `.ttf`/`.otf` is loaded into
+the page from its file; CJK fonts (and a Latin `.ttc`) are named by family, so they must be
+installed, and the build stops when fontconfig serves a different file under that name than the one
+it measured.
 
 ## Latin: Google Sans, or any font whose license allows embedding
 

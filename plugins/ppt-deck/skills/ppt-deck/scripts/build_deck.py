@@ -15,7 +15,9 @@ a hand-broken line starts with closing (or ends with opening) CJK punctuation.
 
 Fonts (fontconfig picks them unless an env var names a file; append #N for a face in a .ttc):
   DECK_LATIN_REGULAR / DECK_LATIN_BOLD   default fc-match 'Google Sans' / 'Google Sans:bold'
-  DECK_CJK_REGULAR / DECK_CJK_BOLD       default fc-match 'Noto Sans CJK SC' / '...:bold'
+  DECK_CJK_REGULAR / DECK_CJK_BOLD       default fc-match 'Noto Sans CJK SC' / '...:bold'; must be
+                                         installed, since Chrome picks CJK fonts by family name (the
+                                         build checks fontconfig serves that very file)
   DECK_PPTX_LATIN / DECK_PPTX_EA         font names written into the PPTX (default: the family
                                          names of the fonts above; write the name the audience's
                                          machines have, e.g. 'PingFang SC' for Macs)
@@ -235,7 +237,10 @@ def prep_art(name, anchors=None, crop=None):
     snap_white(im, 236)
     print(f'art: {name}: dropped {drop_strays(im)} stray light pixels')
     if crop is None:
-        x0, y0, x1, y1 = ImageChops.difference(im, Image.new('RGB', im.size, 'white')).getbbox()
+        box = ImageChops.difference(im, Image.new('RGB', im.size, 'white')).getbbox()
+        if box is None:
+            sys.exit(f'art: {name}: {raw} is blank after cleanup (nothing darker than 236)')
+        x0, y0, x1, y1 = box
         pad = 12
         crop = (max(0, x0 - pad), max(0, y0 - pad), min(im.width, x1 + pad), min(im.height, y1 + pad))
     im = im.crop(crop)
@@ -424,6 +429,18 @@ def find_chrome():
     return None   # Playwright's bundled Chromium (npx playwright install chromium / python -m playwright install chromium)
 
 
+def assert_by_name(role, font):
+    """Chrome picks this font by family name, so fontconfig must map that name to the very file
+    check_fit measured; otherwise the PDF silently uses some other font."""
+    path, _, fam = font
+    out = subprocess.run(['fc-list', f':family={fam}', 'file'], capture_output=True, text=True, check=True).stdout
+    files = {os.path.realpath(ln.split(':')[0]) for ln in out.splitlines() if ln.strip()}
+    if os.path.realpath(path) not in files:
+        sys.exit(f'font: {role} {path} ("{fam}") is not what fontconfig serves under that name; Chrome would '
+                 f'print with something else. Install the file (e.g. copy it to ~/.local/share/fonts and run '
+                 f'fc-cache) or point DECK_* at the installed one.')
+
+
 def render_pdf_and_icons(slides):
     hp = WORK / f'{ARGS.name}.html'
     hp.write_text(build_html(slides), encoding='utf-8')
@@ -556,15 +573,21 @@ def main():
         print(f'font: latin {"bold" if b else "regular"} = {LATIN[b][0]}#{LATIN[b][1]} ({LATIN[b][2]}); '
               f'cjk = {CJK[b][0]}#{CJK[b][1]} ({CJK[b][2]})')
     print(f'pptx font names: latin "{PPTX_LATIN}", east asian "{PPTX_EA}"')
-    slides = build_slides()
-    check_fit(slides)                 # before anything is written
-    icon_png = render_pdf_and_icons(slides)
-    out, stats = build_pptx(slides, icon_png)
-    print('pdf :', OUTDIR / f'{ARGS.name}.pdf')
-    print('pptx:', out)
-    for i, n in enumerate(stats, 1):
-        print(f'slide {i}:', n)
-    shutil.rmtree(WORK)
+    try:
+        for b in (False, True):
+            assert_by_name('cjk', CJK[b])                     # the HTML names CJK fonts by family
+            if not latin_faces()[0]:
+                assert_by_name('latin', LATIN[b])             # a .ttc Latin font is named by family too
+        slides = build_slides()
+        check_fit(slides)                 # before anything is written
+        icon_png = render_pdf_and_icons(slides)
+        out, stats = build_pptx(slides, icon_png)
+        print('pdf :', OUTDIR / f'{ARGS.name}.pdf')
+        print('pptx:', out)
+        for i, n in enumerate(stats, 1):
+            print(f'slide {i}:', n)
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
 
 
 if __name__ == '__main__':
