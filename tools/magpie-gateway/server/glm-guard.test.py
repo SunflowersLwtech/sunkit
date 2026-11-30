@@ -632,11 +632,12 @@ class GlmGuard(unittest.TestCase):
         self.assertAlmostEqual(self.rate_of(cards, hist)["rate"], 1.0, places=2)
 
     def test_jump_faster_than_a_seat_can_burn_is_not_consumption(self):
-        # 重置 3 分钟后 14%，2 秒后冒出一个 98%（上一个窗口的旧读数），之后真读数接着从 15% 涨：只算 0 → 20
+        # 重置 10 分钟后 15%，2 秒后冒出一个 98%（上一个窗口的旧读数），之后真读数接着从 18% 涨：只算 0 → 20。
+        # 98 放在窗口里靠后：上限从上一个被收的读数算（2 秒只够涨 5），不从窗口开头算（10 分钟够涨 200，会把 98 收进来）
         t = self.t
         opened = t - 20 * 60
         pts = [{"at": iso(opened + s), "left": 100 - u} for s, u in
-               ((180, 13), (182, 14), (184, 98), (600, 15), (900, 18), (1150, 20))]
+               ((180, 13), (182, 14), (598, 15), (600, 98), (900, 18), (1150, 20))]
         self.assertEqual(gg.consumed(pts, (t - 30, 20.0, opened + gg.FIVE_H), t), (20.0, opened))
 
     def test_last_reading_of_the_previous_window_is_not_counted(self):
@@ -657,6 +658,17 @@ class GlmGuard(unittest.TestCase):
                                                           {"at": iso(opened + 314), "left": 81}]}}
         cards = [self.seat("a@x.com", 19, 300 - 8)] + self.two_spent()
         self.assertAlmostEqual(self.rate_of(cards, hist)["rate"], 19 / 30, places=2)
+
+    def test_window_opened_a_little_over_30_minutes_ago_is_paced_from_its_start(self):
+        # 窗口 36 分钟前开、最早的读数在 29 分钟前，用掉 50：按 36 分钟算（每分钟 1.39，到上限 95 还要 32 分钟，不开），
+        # 不按 30 分钟（1.67，27 分钟，会开）
+        t = self.t
+        hist = {"claude|a@x.com · duocode": {"5 hours": [{"at": iso(t - m * 60), "left": 100 - u} for m, u in
+                                                          ((29, 10), (20, 22.5), (10, 36.5), (2, 47.5))]}}
+        cards = [self.seat("a@x.com", 50, 300 - 36, read_ago_min=0)] + self.two_spent()
+        a = self.rate_of(cards, hist)
+        self.assertAlmostEqual(a["rate"], 50 / 36, places=2)
+        self.assertFalse(a["soon"])
 
     def test_window_past_its_reset_has_no_consumption_yet(self):
         # 卡片的重置时间已经过了、magpie 还没再读：新窗口还没有读数，这个座位不算消耗
