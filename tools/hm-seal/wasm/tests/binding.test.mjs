@@ -117,8 +117,8 @@ test("members name each device by its leaf, also after one leaves from the middl
   const t = trio();
   const commit = t.phone.remove(leafOf(t.phone, "room"));
   t.web.handle(commit);
-  const leaves = Object.fromEntries(t.phone.members().map((m) => [dec(m.name), m.leaf]));
-  assert.deepEqual(leaves, { phone: t.phone.leafIndex(), web: t.web.leafIndex() });
+  const leaves = Object.fromEntries(t.phone.members().map((m) => [dec(m.name), [m.leaf, m.key]]));
+  assert.deepEqual(leaves, { phone: [t.phone.leafIndex(), t.phone.signatureKey()], web: [t.web.leafIndex(), t.web.signatureKey()] });
   const second = t.phone.remove(leafOf(t.phone, "web"));
   refusal(() => t.web.handle(second), "Removed");
   assert.deepEqual(t.phone.members().map((m) => dec(m.name)), ["phone"]);

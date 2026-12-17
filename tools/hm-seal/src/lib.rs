@@ -152,6 +152,15 @@ pub struct Added {
     pub welcome: Vec<u8>,
 }
 
+/// A device in the group, as [`Member::members`] lists it: its leaf, the name
+/// it called itself, and the key its commits and messages are signed with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub leaf: u32,
+    pub name: Vec<u8>,
+    pub key: Vec<u8>,
+}
+
 /// One device: its signing key, its credential, and its group.
 pub struct Member {
     provider: OpenMlsRustCrypto,
@@ -491,12 +500,14 @@ impl Member {
         Ok(self.group()?.own_leaf_index().u32())
     }
 
-    /// (leaf index, name) of every device in the group.
-    pub fn members(&self) -> Result<Vec<(u32, Vec<u8>)>> {
+    /// Every device in the group. The signature key lets a list of devices
+    /// kept beside the group be checked against it: a leaf is reused after a
+    /// removal, a key is not.
+    pub fn members(&self) -> Result<Vec<Listed>> {
         Ok(self
             .group()?
             .members()
-            .map(|m| (m.index.u32(), m.credential.serialized_content().to_vec()))
+            .map(|m| Listed { leaf: m.index.u32(), name: m.credential.serialized_content().to_vec(), key: m.signature_key })
             .collect())
     }
 

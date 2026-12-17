@@ -22,7 +22,7 @@ def trio():
 
 
 def leaf_of(member, name):
-    return next(leaf for leaf, n in member.members() if n == name)
+    return next(leaf for leaf, n, _ in member.members() if n == name)
 
 
 def test_every_device_reads_the_others_and_knows_who_sent():
@@ -33,7 +33,7 @@ def test_every_device_reads_the_others_and_knows_who_sent():
         assert other.handle(msg) == ("application", phone.leaf_index(), b"video off", phone.signature_key())
     back = room.seal(b"done")
     assert phone.handle(back) == ("application", room.leaf_index(), b"done", room.signature_key())
-    assert sorted(n for _, n in phone.members()) == [b"laptop", b"phone", b"room"]
+    assert sorted(n for _, n, _ in phone.members()) == [b"laptop", b"phone", b"room"]
 
 
 def test_a_removed_device_is_told_so_and_reads_nothing_after():
@@ -134,14 +134,14 @@ def test_members_name_each_device_by_its_leaf_after_one_leaves_from_the_middle()
     phone, room, laptop = trio()
     commit = phone.remove(leaf_of(phone, b"room"))
     laptop.handle(commit)
-    assert {name: leaf for leaf, name in phone.members()} == {
-        b"phone": phone.leaf_index(),
-        b"laptop": laptop.leaf_index(),
+    assert {name: (leaf, key) for leaf, name, key in phone.members()} == {
+        b"phone": (phone.leaf_index(), phone.signature_key()),
+        b"laptop": (laptop.leaf_index(), laptop.signature_key()),
     }
     second = phone.remove(leaf_of(phone, b"laptop"))
     with pytest.raises(hm_seal.Removed):
         laptop.handle(second)
-    assert [name for _, name in phone.members()] == [b"phone"]
+    assert [name for _, name, _ in phone.members()] == [b"phone"]
 
 
 def test_pairing_refuses_an_empty_confirmed_key_on_either_side():

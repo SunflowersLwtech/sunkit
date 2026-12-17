@@ -221,11 +221,11 @@ impl Member {
         self.0.leaf_index().map_err(err)
     }
 
-    /// `[{leaf, name}]` of every device in the group.
+    /// `[{leaf, name, key}]` of every device in the group: `key` is its signature key.
     pub fn members(&self) -> Result<Array> {
         let list = Array::new();
-        for (leaf, name) in self.0.members().map_err(err)? {
-            list.push(&object(&[("leaf", JsValue::from(leaf)), ("name", bytes(&name))])?.into());
+        for m in self.0.members().map_err(err)? {
+            list.push(&object(&[("leaf", JsValue::from(m.leaf)), ("name", bytes(&m.name)), ("key", bytes(&m.key))])?.into());
         }
         Ok(list)
     }
