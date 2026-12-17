@@ -33,7 +33,7 @@ fn main() {
     let listener = Member::new(b"listener").unwrap();
     let add = room.add_ignoring_admins_for_test(&listener.key_package().unwrap()).unwrap().commit;
     let mut room = Member::load(&room_at_2).unwrap();
-    let laptop_leaf = room.members().unwrap().into_iter().find(|(_, name)| name == b"laptop").unwrap().0;
+    let laptop_leaf = room.members().unwrap().into_iter().find(|m| m.name == b"laptop").unwrap().leaf;
     let remove = room.remove_ignoring_admins_for_test(laptop_leaf).unwrap();
 
     let save = phone.save().unwrap();

@@ -28,7 +28,7 @@ fn trio() -> Trio {
 }
 
 fn leaf_of(m: &Member, name: &[u8]) -> u32 {
-    m.members().unwrap().into_iter().find(|(_, n)| n == name).unwrap().0
+    m.members().unwrap().into_iter().find(|m| m.name == name).unwrap().leaf
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn every_device_reads_the_others_and_knows_who_sent() {
             Incoming::Application { sender: phone_leaf, sender_key: phone_key.clone(), bytes: b"video off".to_vec() }
         );
     }
-    let names: Vec<Vec<u8>> = t.phone.members().unwrap().into_iter().map(|(_, n)| n).collect();
+    let names: Vec<Vec<u8>> = t.phone.members().unwrap().into_iter().map(|m| m.name).collect();
     assert_eq!(names.len(), 3);
 }
 
@@ -432,10 +432,10 @@ fn members_name_each_device_by_its_leaf_after_one_leaves_from_the_middle() {
     let mut t = trio();
     let commit = t.phone.remove(leaf_of(&t.phone, b"room")).unwrap();
     t.laptop.handle(&commit).unwrap();
-    let listed: Vec<(Vec<u8>, u32)> = t.phone.members().unwrap().into_iter().map(|(leaf, name)| (name, leaf)).collect();
+    let listed = t.phone.members().unwrap();
     let own = vec![
-        (b"phone".to_vec(), t.phone.leaf_index().unwrap()),
-        (b"laptop".to_vec(), t.laptop.leaf_index().unwrap()),
+        Listed { leaf: t.phone.leaf_index().unwrap(), name: b"phone".to_vec(), key: t.phone.signature_key() },
+        Listed { leaf: t.laptop.leaf_index().unwrap(), name: b"laptop".to_vec(), key: t.laptop.signature_key() },
     ];
     assert_eq!(listed, own);
     let second = t.phone.remove(leaf_of(&t.phone, b"laptop")).unwrap();

@@ -14,6 +14,9 @@ create_exception!(hm_seal, Removed, SealError, "This device was removed from its
 create_exception!(hm_seal, WrongDevice, SealError, "Not the device the owner confirmed while pairing.");
 create_exception!(hm_seal, NotAdmin, SealError, "Only an admin device may add or remove devices or change who the admins are.");
 
+/// (leaf index, name, signature key) of a device in the group, as `members` lists it.
+type Listed = (u32, Py<PyBytes>, Py<PyBytes>);
+
 fn err(e: core_::SealError) -> PyErr {
     match e {
         core_::SealError::Removed => Removed::new_err(e.to_string()),
@@ -144,9 +147,9 @@ impl Member {
         lock(&self.0)?.leaf_index().map_err(err)
     }
 
-    /// [(leaf index, name)] of every device in the group.
-    fn members(&self, py: Python<'_>) -> PyResult<Vec<(u32, Py<PyBytes>)>> {
-        Ok(lock(&self.0)?.members().map_err(err)?.into_iter().map(|(l, n)| (l, bytes(py, &n))).collect())
+    /// [(leaf index, name, signature key)] of every device in the group.
+    fn members(&self, py: Python<'_>) -> PyResult<Vec<Listed>> {
+        Ok(lock(&self.0)?.members().map_err(err)?.into_iter().map(|m| (m.leaf, bytes(py, &m.name), bytes(py, &m.key))).collect())
     }
 
     fn frame_sealer(&self) -> PyResult<FrameSealer> {
