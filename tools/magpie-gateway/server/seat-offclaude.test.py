@@ -83,6 +83,16 @@ class SeatOffClaude(unittest.TestCase):
         self.assertEqual((d["minutes"], d["rows"], d["minutes_wide"], d["rows_wide"]), (180, 1, 180, 1))
         self.assertEqual(len(d["sessions"]), 1)
 
+    def test_the_secretary_is_found_in_the_last_minutes_only(self):
+        # S3 asked as the secretary 40 minutes ago (wide only) and got a turn off Claude 5 minutes ago: not watched
+        rows = [HEAD,
+                "2026-11-16T09:25:00+08:00,claude,group/secretary-seat,claude,claude-opus-5-5,claude-opus-5-5,200,%s," % S3,
+                "2026-11-16T10:00:00+08:00,claude,group/flash-ds,devin,swe-2,swe-2,200,%s," % S3]
+        r = self.run_it("\n".join(rows) + "\n", opts={"sessions": [], "seatUntil": 0})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(r.stdout)
+        self.assertEqual((d["rows"], d["rows_wide"], d["watched"], d["sessions"]), (1, 2, 0, []))
+
     def test_a_time_it_cannot_read_exits_non_zero_not_quiet(self):
         # read as old, a time magpie started writing another way would turn every window quiet and nothing would say so
         for t in ("16/11/2026 10:00:00", "2026-11-16T10:00:00", ""):
