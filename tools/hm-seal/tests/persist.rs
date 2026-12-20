@@ -198,13 +198,19 @@ fn thousands_of_damaged_saves_never_crash_the_device() {
                 if !results.iter().any(|r| matches!(r, Err(SealError::Damaged))) {
                     return Ok("loaded");
                 }
-                // Once damaged, nothing more is done and nothing is written.
+                // Once damaged, nothing more is done, nothing is written and the
+                // group is not read. Every call that reads the group is listed,
+                // not one per check it happens to share today.
                 let after = [
                     ("save", m.save().map(|_| ())),
                     ("seal", m.seal(b"y").map(|_| ())),
                     ("epoch", m.epoch().map(|_| ())),
                     ("key_package", m.key_package().map(|_| ())),
                     ("frame_sealer", m.frame_sealer().map(|_| ())),
+                    ("members", m.members().map(|_| ())),
+                    ("leaf_index", m.leaf_index().map(|_| ())),
+                    ("admins", m.admins().map(|_| ())),
+                    ("update_opener", m.update_opener(&mut FrameOpener::default())),
                 ];
                 match after.iter().find(|(_, r)| !matches!(r, Err(SealError::Damaged))) {
                     None => Ok("damaged"),
