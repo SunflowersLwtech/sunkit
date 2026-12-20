@@ -722,8 +722,10 @@ pub fn caught_panics_for_test() -> usize {
 
 /// Runs `call`, turning a panic into `Err`. A panic while it runs is printed
 /// as where it happened only, not with its message: OpenMLS's storage panics
-/// with serde errors that can quote the stored bytes, keys included. Panics
-/// anywhere else go to whatever hook was set before.
+/// with serde errors that can quote the stored bytes, keys included. A failed
+/// write of that line is ignored (a closed pipe, a full disk), so it cannot
+/// turn the refusal into an abort. Panics anywhere else go to whatever hook
+/// was set before; a hook set after hm-seal's first call replaces this one.
 fn catching<T>(call: impl FnOnce() -> T) -> std::thread::Result<T> {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
@@ -731,7 +733,10 @@ fn catching<T>(call: impl FnOnce() -> T) -> std::thread::Result<T> {
         std::panic::set_hook(Box::new(move |info| {
             if CATCHING.with(|c| c.get()) {
                 let at = info.location().map(|l| format!(" at {}:{}", l.file(), l.line())).unwrap_or_default();
-                eprintln!("hm-seal: refused a state OpenMLS could not read (it panicked{at})");
+                // A failed write is ignored, as the default hook does: eprintln! would
+                // panic here, and a panic inside a panic hook aborts the process.
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr(), "hm-seal: refused a state OpenMLS could not read (it panicked{at})");
             } else {
                 previous(info);
             }
