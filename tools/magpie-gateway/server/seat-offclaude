@@ -20,9 +20,13 @@ Used by the secretary's stuck-sweep.mjs every 10 minutes over ssh, and by seat-g
 that answers writes the time to VAR/asked-<name> (name "sweep" without --by): seat-guard reads asked-sweep to see
 that the stuck-sweep still comes (2026-11-21: its cron was off for four days and no one knew). A usage CSV that lacks a column this reads exits 2
 (2026-11-16: until then a renamed column read as "no session off Claude"); `rows` is how many requests the window
-held, and stuck-sweep takes 0 as a failure too.
+held. One read of the last WIDE minutes also gives `rows_wide` (2026-12-21): an hour with no one at work
+holds no request from :22 to :58, so 0 rows in 15 minutes is quiet, not blind, while fleet-watch's probes alone send
+some every hour, so 0 in two hours is blind. A row whose time this cannot read exits 2 like a missing column: read as
+old it would turn a busy window quiet.
 """
 import csv
+import datetime
 import io
 import json
 import os
@@ -39,6 +43,16 @@ SECRETARY_MODELS = ("group/secretary-seat", "group/flash-paid")
 VAR = os.environ.get("SO_VAR", "/var/lib/seat-offclaude")
 NAME_OK = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+WIDE = 120  # minutes read at once: rows_wide counts them, rows only the last --minutes
+
+
+def when(t):
+    """ms since the epoch of a usage `time`, which magpie writes both as ...+08:00 and as ...Z; None when unreadable."""
+    try:
+        d = datetime.datetime.fromisoformat(t[:-1] + "+00:00" if t.endswith("Z") else t)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return d.timestamp() * 1000 if d.tzinfo else None
 
 
 def magpie(*args):
@@ -65,12 +79,19 @@ def main(argv):
 
     opts = json.loads(magpie("plugin", "options", NAME))
     listed = set(opts.get("sessions") or [])
-    reader = csv.DictReader(io.StringIO(magpie("usage", "--csv", "--last", "%dm" % minutes)))
+    wide = max(minutes, WIDE)
+    now = int(os.environ.get("SO_NOW") or time.time() * 1000)
+    reader = csv.DictReader(io.StringIO(magpie("usage", "--csv", "--last", "%dm" % wide)))
     missing = [c for c in NEEDS if c not in (reader.fieldnames or [])]
     if missing:
         sys.stderr.write("seat-offclaude: magpie usage CSV lacks %s (has %s)\n" % (", ".join(missing), ",".join(reader.fieldnames or [])[:300]))
         return 2
-    rows = list(reader)
+    rows_wide = list(reader)
+    at = [when(r.get("time")) for r in rows_wide]
+    if None in at:
+        sys.stderr.write("seat-offclaude: magpie usage time %r not understood\n" % (rows_wide[at.index(None)].get("time") or "")[:40])
+        return 2
+    rows = [r for r, t in zip(rows_wide, at) if t >= now - minutes * 60000]
     secretary = {r["session"] for r in rows if r.get("requested_model") in SECRETARY_MODELS and r.get("session")}
     watch = listed | also | secretary
 
@@ -91,10 +112,11 @@ def main(argv):
         e["first"] = min(e["first"], r["time"])
         e["last"] = max(e["last"], r["time"])
 
-    now = int(time.time() * 1000)
     print(json.dumps({
         "minutes": minutes,
         "rows": len(rows),            # how many requests the window held: 0 means nothing was seen, not that all is well
+        "minutes_wide": wide,
+        "rows_wide": len(rows_wide),  # the same over the last minutes_wide: 0 here is blind, 0 above with some here is quiet
         "watched": len(watch),
         "lease": "on" if (opts.get("seatUntil") or 0) > now else "off",
         "sessions": sorted(out.values(), key=lambda e: e["last"]),
