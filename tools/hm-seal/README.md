@@ -71,4 +71,4 @@ The Swift and Kotlin bindings come next.
 
 ## Dependencies
 
-`cargo deny check` (in CI) checks advisories, licenses, sources and wildcard versions of the shipped tree (every crate of the workspace, bindings included); `deny.toml` records the two ignored advisories and why. Licenses are MIT, Apache-2.0, BSD, ISC and Unicode, plus MPL-2.0 for hpke-rs, hpke-rs-crypto and hpke-rs-rust-crypto (pulled in by openmls_rust_crypto): file-level copyleft, compatible with Apache-2.0 and with closed apps. An app that ships this has to say where those crates' source is (https://github.com/celabshq/libcrux).
+`cargo deny check` (in CI) checks advisories, licenses, sources and wildcard versions of the shipped tree (every crate of the workspace, bindings included); `deny.toml` records the three ignored advisories and why. Licenses are MIT, Apache-2.0, BSD, ISC and Unicode, plus MPL-2.0 for hpke-rs, hpke-rs-crypto and hpke-rs-rust-crypto (pulled in by openmls_rust_crypto): file-level copyleft, compatible with Apache-2.0 and with closed apps. An app that ships this has to say where those crates' source is (https://github.com/celabshq/libcrux).

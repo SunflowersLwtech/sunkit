@@ -7,6 +7,9 @@ exclude-dev = true
 [advisories]
 ignore = [
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 timing issues reach us only through elliptic-curve 0.13 (p256, p384, k256), pulled in by hpke-rs-rust-crypto, openmls_rust_crypto and openmls_basic_credential; elliptic-curve 0.13 pins crypto-bigint 0.5, so the fixed 0.7.6 cannot be reached. Not on this crate's path: the MLS suite is fixed to X25519 + Ed25519, frames use AES-GCM and stored data XChaCha20-Poly1305; NIST curves would only verify public signatures. Drop this once openmls_rust_crypto moves to elliptic-curve 0.14." },
+    # Follow-up: drop the next entry once `cargo tree -i curve25519-dalek@4 -e normal` finds nothing, i.e. when
+    # openmls_rust_crypto and openmls_basic_credential 0.7 (0.7.0-rc.3 today) are released and adopted.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend bug. Two copies are in the tree: 5.x (x25519-dalek 3 via x-wing) is on the fixed 5.1.0; 4.1.3 stays because ed25519-dalek 2 (openmls_basic_credential and openmls_rust_crypto 0.6) and x25519-dalek 2 (hpke-rs-rust-crypto 0.7) pin curve25519-dalek 4. In 4.x the AVX-512 code is compiled only on a nightly compiler (its build script sets cfg nightly) and then used on CPUs with avx512ifma + avx512vl; hm-seal, its Python binding and its WebAssembly build use stable and no toolchain file, so that code is not in what ships. Drop this once the OpenMLS chain moves to ed25519-dalek 3 / hpke-rs-rust-crypto 0.8, which take curve25519-dalek >= 5.1.0." },
     { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 is unmaintained, not vulnerable; it runs at build time only (hax-lib in libcrux-sha3, pulled in by hpke-rs) and is not in the shipped code." },
 ]
 
