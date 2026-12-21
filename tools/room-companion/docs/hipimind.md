@@ -347,7 +347,12 @@ an admin device (`live` is the exception), the welcome's settings and HipiMind's
 used, and events, the state and live frames go out sealed. The formats the device and the owner's pages
 share, and what happens when the device leaves the group, are in [e2ee.md](e2ee.md).
 
-The HipiMind page's side is still being built. Until it is released, there is no page to pair with.
+The HipiMind page's side is released (HipiMind's Room page, since 2026-11-28, labelled
+*Preview · not yet audited* until its audit is done). On the Room page, open the device's
+**End-to-end encryption** section and press **Turn on in this browser**, in the browser you will keep using:
+starting in a second browser makes a new group, and the devices have to be paired again. Then press
+**Pair with encryption**: the sheet shows the code on screen for `--scan` and as text to copy for `--code`.
+Once the device's request matches the code, the page says the device is paired and shows its key.
 
 ## 7. Troubleshooting
 
