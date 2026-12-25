@@ -157,7 +157,55 @@ test('peers and messages: a key in a name is still refused, alone, after a name 
   assert.deepEqual(tally, all, 'of 400: refused as named; refused with the key sent as it is: alone, after a name and a space, after a name and a /, as who sent a message')
 })
 
-test('peers: what the desk refuses once a name is sent is what it would refuse reading it as a name ({ names: true })', () => {
+// The desk's prefixes start at a word boundary (\b), and there is none right after a _, nor right
+// after a letter: a key glued to a word in capitals (A3- after FIX) is hidden from it as well.
+const SHORT = 'deploy-fix'
+const glued = (k) => [`${SHORT}_${k}`, `${LONG}_${k}`]
+const capsGlued = (k) => `deploy-FIX${k}`
+// The review's case (a made-up key in 1Password's shape): each group reads as a short tag, so a run
+// with it after a _ passes for one joined from words, and the desk's \bA3- does not fire there.
+// Put together here, so that no key-shaped text is in the repository.
+const A3_REVIEW = ['A3', 'QWERTY', '482KLM', 'ZXCVB', '73PQR', 'MNBVC', '19283'].join('-')
+
+test('peers and messages: a key right after a _ or a word in capitals is still refused, in the title, in where (clipped to 60) and as who sent a message', () => {
+  const [a3] = glued(A3_REVIEW)
+  assert.ok(joinedName(a3) && !looksLikeSecret(a3, { names: true }))
+  assert.equal(refusedAsSecret({ key: 'zzzzzz', title: a3, body: {} }), 'title')
+  const [p, w] = peers([{ ref: 'zzzzzz', name: a3 }, { ref: 'yyyyyy', name: 'sunkit-feedkey', cwd: `/w/${a3}` }])
+  assert.deepEqual([p.title, refusedAsSecret(p)], [a3, 'title'])
+  assert.deepEqual([w.title, w.body.where, refusedAsSecret(w)], ['sunkit-feedkey', a3, 'body.where'])
+  const caps = capsGlued(A3_REVIEW)
+  assert.ok(joinedName(caps) && !looksLikeSecret(caps, { names: true }) && refusedAsSecret({ key: 'zzzzzz', title: caps, body: {} }) === 'title')
+  assert.deepEqual(peers([{ ref: 'zzzzzz', name: caps }]).map((p) => [p.title, refusedAsSecret(p)]), [[caps, 'title']])
+  const tally = []
+  for (const [format, keys] of fakeKeys(400)) {
+    const n = [0, 0, 0, 0, 0, 0, 0, 0]
+    for (const k of keys) {
+      const [s, l] = glued(k)
+      if (refusedAsSecret({ key: 'zzzzzz', title: s, body: {} }) === 'title' && refusedAsSecret({ key: 'zzzzzz', title: l, body: {} }) === 'title') n[0]++
+      const [ps, pl, ws, wl] = peers([
+        { ref: 'zzzzzz', name: s }, { ref: 'yyyyyy', name: l },
+        { ref: 'xxxxxx', name: 'sunkit-feedkey', cwd: `/w/${s}` }, { ref: 'wwwwww', name: 'sunkit-feedkey', cwd: `/w/products/_worktrees/${l}` },
+      ])
+      if (refusedAsSecret(ps) === 'title' && ps.title === s) n[1]++
+      if (refusedAsSecret(pl) === 'title' && pl.title === l) n[2]++
+      // A directory's name is clipped to 60: after LONG_ that leaves 21 of the key.
+      if (refusedAsSecret(ws) === 'body.where' && ws.body.where === s.slice(0, 60)) n[3]++
+      if (refusedAsSecret(wl) === 'body.where' && wl.body.where === l.slice(0, 60)) n[4]++
+      const sent = { seq: 1, msg_id: 'msg_K', state: 'sent', sent_at: iso(60_000), from: { name: s, ref: 'zzzzzz' }, to: { name: l, ref: 'yyyyyy' } }
+      const [m] = messages(foldEvents(newState(), [sent]), {}, { now: NOW })
+      if (refusedAsSecret(m) && m.body.from.name === s) n[5]++
+      if (refusedAsSecret(m) && m.body.to.name === l) n[6]++
+      const c = capsGlued(k), [pc] = peers([{ ref: 'vvvvvv', name: c }])
+      if (refusedAsSecret({ key: 'zzzzzz', title: c, body: {} }) === 'title' && refusedAsSecret(pc) === 'title' && pc.title === c) n[7]++
+    }
+    tally.push(`${format}: ${n.join(' ')}`)
+  }
+  const all = Object.keys(FAKE_KEYS).map((f) => `${f}: 400 400 400 400 400 400 400 400`)
+  assert.deepEqual(tally, all, `of 400: refused as named (${SHORT}_k and LONG_k); refused with the name sent as it is: title ${SHORT}_k, title LONG_k, where ${SHORT}_k, where LONG_k (clipped to 60), from ${SHORT}_k, to LONG_k; deploy-FIXk refused as named and as sent`)
+})
+
+test('peers: what the desk refuses once a name is sent is all it would refuse reading it as a name ({ names: true }), and more only for a key right after a _ or a word in capitals', () => {
   const names = [
     LONG, 'hipimind_voice_contract_suite_rewrite', 'foldrender-desk-export-into-repo-2026-12-25', 'sk-review-117-feedkey',
     'FD-Android-wearOS-icon-v3-redo-final', 'sk-review-117-context-collector-extension', 'frdm_context_collector_extension_notes',
@@ -165,17 +213,32 @@ test('peers: what the desk refuses once a name is sent is what it would refuse r
     '修复签屿登录页', 'fix the login page for the dashboard app', 'claude-opus-5-5', '0123abcd-0123-4567-89ab-0123456789ab',
     `${LONG} hipimind_voice_contract_suite_rewrite`, `${LONG}/hipimind_voice_contract_suite_rewrite`,
   ]
-  for (const [, keys] of fakeKeys(20)) for (const k of keys) names.push(k, `${LONG} ${k}`, `${k}/${LONG}`)
+  // The review's A3 case, glued each way (in the 20 keys a format here, none glued after a _ happens to pass for joined).
+  const gluedNames = new Set([...glued(A3_REVIEW), capsGlued(A3_REVIEW)])
+  names.push(...gluedNames)
+  for (const [, keys] of fakeKeys(20)) {
+    for (const k of keys) {
+      names.push(k, `${LONG} ${k}`, `${k}/${LONG}`, ...glued(k), capsGlued(k))
+      for (const g of [...glued(k), capsGlued(k)]) gluedNames.add(g)
+    }
+  }
   let takenRedrawn = 0
+  const refusedHereOnly = []
   for (const name of names) {
     const [p] = peers([{ ref: 'zzzzzz', name }])
-    assert.equal(refusedAsSecret(p), looksLikeSecret(name, { names: true }) ? 'title' : null, name)
+    // The desk's \b sees no word boundary after a _ or a letter, so read as a name it takes some of these:
+    // they are refused here all the same, and nothing else is.
+    if (looksLikeSecret(name, { names: true })) assert.equal(refusedAsSecret(p), 'title', name)
+    else if (refusedAsSecret(p)) refusedHereOnly.push(name)
+    else assert.equal(refusedAsSecret(p), null, name)
     // Only what the desk refuses as it is is redrawn, and only - and _ to ‑.
     if (!looksLikeSecret(name)) assert.equal(p.title, name)
     assert.ok(p.title.length === name.length && [...name].every((c, i) => p.title[i] === c || (p.title[i] === '\u2011' && (c === '-' || c === '_'))), name)
     if (looksLikeSecret(name) && !refusedAsSecret(p)) takenRedrawn++
   }
   assert.equal(takenRedrawn, 5, 'taken only once redrawn: the five names joined from words (two of them LONG and another)')
+  assert.deepEqual(refusedHereOnly.filter((n) => !gluedNames.has(n)), [], 'refused here and not by the desk as a name: only a key right after a _ or a word in capitals')
+  assert.deepEqual(refusedHereOnly, [...glued(A3_REVIEW), capsGlued(A3_REVIEW)], 'read as names, the desk would take these three (A3- right after a _ or FIX)')
   // The desk's joinedName, copied: the same answer on every piece of every name here.
   for (const name of names) for (const part of name.split(/[\s/]+/)) assert.equal(joinedName(part), deskJoinedName(part), part)
 })

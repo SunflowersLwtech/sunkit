@@ -35,6 +35,10 @@ break a line), which looks the same and is no part of a run (`asName` in `feed.m
 is changed, so a key in a name is still refused and the thing left out: a random run that is not
 joined from words, and any name with a key's prefix in it (`sk-`, `glpat-`, `xoxb-`, `A3-` …),
 which the desk refuses whatever follows. A session named `sk-review-117` is not shown, as before.
+A prefix is looked for from the start of the name and right after each `-` and `_` (the desk's
+own check wants a word boundary, and there is none after a `_`: `deploy-fix_A3-…`), and one that
+starts with a capital (`A3-`, `AKIA` …) anywhere (`deploy-FIXA3-…`); in a field that is clipped
+(`where` to 60), in the whole name before the clip, as a clipped key can be too short to match.
 
 The desk's names for machines are `MESH_DESK_MACHINES`, a JSON file of `{"<device or herdr
 machine>": "<the desk's name>"}`; `desk-machines.json` is the mapping the N150 pusher runs with.
