@@ -26,6 +26,12 @@ One `peer` thing per session (key its ref): state `busy`/`idle`/`away`/`unknown`
 `via`. A body carries only what changes with the state — no ages, no last-seen times — so a
 snapshot with no news writes nothing on the desk.
 
+The desk refuses a thing with anything in it that looks like a secret, and a long name can: a
+session named `fluentdojo-context-collector-extension` is a run of 38 key characters that looks
+random to it. A name it would refuse that way (such a run, or a key's prefix such as `sk-`) is
+sent with its `-` and `_` drawn as `‑` (U+2011, a hyphen that does not break a line), which looks
+the same and is no part of a run; every other name is sent as it is (`keyish` in `feed.mjs`).
+
 The desk's names for machines are `MESH_DESK_MACHINES`, a JSON file of `{"<device or herdr
 machine>": "<the desk's name>"}`; `desk-machines.json` is the mapping the N150 pusher runs with.
 

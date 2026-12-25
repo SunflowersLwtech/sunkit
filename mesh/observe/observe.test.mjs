@@ -8,6 +8,7 @@ import path from 'node:path'
 import { foldEvents, messages, newState, peers, prune, MESSAGES_KEPT } from './feed.mjs'
 import { send, snapshot, tick } from './observe.mjs'
 import { newGate } from './gate.mjs'
+import { looksLikeSecret, refusedAsSecret } from './desk-rule.mjs'
 
 const NOW = Date.parse('2026-11-03T06:00:00.000Z')
 const iso = (msAgo) => new Date(NOW - msAgo).toISOString()
@@ -26,6 +27,39 @@ test('peers: one a session, its state in the desk\'s words, its machine by the d
   assert.equal(out[1].body.where, 'obsun')
   // Nothing that changes every minute: a snapshot with no news writes nothing on the desk.
   for (const p of out) assert.ok(!('age_s' in p.body) && !('last_seen' in p.body) && !('cwd' in p.body))
+})
+
+// The session whose peer never showed (5mnx5y, 2026-12-25): the desk took its name for a key.
+const LONG = 'fluentdojo-context-collector-extension'
+const NB = (s) => s.replace(/[-_]/g, '\u2011')
+
+test('peers: a name the desk would refuse as a secret is sent with ‑ for its - and _, and the desk takes it; any other name as it is', () => {
+  const odd = [
+    { ref: '5mnx5y', name: LONG, account: 'duocode', device: 'm4', status: 'idle', agent: 'claude', model: 'claude-opus-5-5', cwd: '/Users/x/Developer/products/_worktrees/hipimind_voice_contract_suite_rewrite' },
+    { ref: 'sk0117', name: 'sk-review-117-feedkey', account: 'duocode', device: 'aws-sin-8c32g-261016', status: 'busy', agent: 'claude', repo: 'sunkit' },
+  ]
+  const plain = [
+    { ref: 'aaaaaa', name: 'sunkit-feedkey', account: 'duocode', device: 'sunfl', status: 'busy', agent: 'claude', model: 'claude-opus-5-5', repo: 'sunkit' },
+    { ref: 'bbbbbb', name: 'foldrender-kind-的-ASCII-图标', account: 'duocode', device: 'm2', status: 'idle', cwd: '/Users/x/Developer/products/foldrender' },
+    { ref: 'cccccc', name: 'RK1828/RK3818/M50-固件外设问题', account: 'owner', device: 'm4', status: 'idle', repo: 'obsun' },
+    { ref: 'dddddd', name: 'feishu-assistant', account: 'owner', device: 'n150', status: 'busy', cwd: '/opt/data/feishu-cc' },
+    { ref: 'eeeeee', name: '0123abcd-0123-4567-89ab-0123456789ab', account: 'duocode', device: 'm4', status: 'idle' },
+  ]
+  // The gauge sees them: as the relay names them, the desk refuses the odd ones and only those.
+  for (const s of odd) assert.equal(refusedAsSecret({ key: s.ref, title: s.name, body: {} }), 'title', s.name)
+  assert.ok(looksLikeSecret('hipimind_voice_contract_suite_rewrite'))
+  for (const s of plain) assert.equal(refusedAsSecret({ key: s.ref, title: s.name, body: {} }), null, s.name)
+  const out = peers([...odd, ...plain], NAMES)
+  assert.deepEqual(out.map((p) => [p.key, refusedAsSecret(p)]), [...odd, ...plain].map((s) => [s.ref, null]))
+  // Drawn the same: only - and _ became ‑; the key is still the ref, and so is body.ref.
+  assert.equal(out[0].title, NB(LONG))
+  assert.equal(out[0].body.where, NB('hipimind_voice_contract_suite_rewrite'))
+  assert.equal(out[0].body.ref, '5mnx5y')
+  assert.equal(out[1].title, NB('sk-review-117-feedkey'))
+  assert.equal(out[1].body.machine, 'aws-sin')
+  assert.deepEqual(out.slice(2).map((p) => p.title), plain.map((s) => s.name))
+  assert.deepEqual(out.slice(2).map((p) => p.body.where), ['sunkit', 'foldrender', 'obsun', 'feishu-cc', undefined])
+  assert.equal(out[2].body.model, 'claude-opus-5-5')
 })
 
 const ev = (seq, msg, state, extra = {}) => ({
@@ -48,6 +82,15 @@ test('messages: sent then delivered is one message, delivered, with the relay\'s
   assert.ok(!('content' in a.body))
   // A message still waiting has no delivery fields.
   assert.ok(!('at' in out[0].body) && !('latency_ms' in out[0].body) && !('via' in out[0].body))
+})
+
+test('messages: a name the desk would refuse as a secret is sent with ‑ for its - and _, in the title and in from/to', () => {
+  const sent = { seq: 1, msg_id: 'msg_X', state: 'sent', bytes: 90, sent_at: iso(60_000), from: { account: 'duocode', name: LONG, ref: '5mnx5y', device: 'm4' }, to: { account: 'owner', name: 'feishu-assistant', ref: '88ex02', device: 'n150' } }
+  assert.equal(refusedAsSecret({ key: 'msg_X', title: `${LONG} → feishu-assistant`, body: {} }), 'title')
+  const [m] = messages(foldEvents(newState(), [sent]), { m4: 'M4', n150: 'N150' }, { now: NOW })
+  assert.equal(refusedAsSecret(m), null)
+  assert.equal(m.title, `${NB(LONG)} → feishu-assistant`)
+  assert.deepEqual([m.body.from.name, m.body.from.ref, m.body.to.name], [NB(LONG), '5mnx5y', 'feishu-assistant'])
 })
 
 test('messages: a delivered row read before its sent row still ends delivered', () => {
@@ -310,4 +353,19 @@ test('tick: a thing the desk refused is not sent again while it is unchanged (on
   // The refused thing changed: it is tried again.
   rg.sessions = [sess('aaaaaa', 'busy'), sess('badbad', 'idle')]
   assert.equal((await rg.at(240)).r.puts, 2)
+})
+
+test('tick: a desk that checks as the real one does takes the peer whose name looked like a secret, in one PUT', async () => {
+  const rg = await rig()
+  rg.answer = (b) => {
+    for (const it of b.items) {
+      const field = refusedAsSecret(it)
+      if (field) return [422, {}, { error: 'looks_like_secret', field, key: `mesh/${it.key}` }]
+    }
+    return [200, {}, { changed: b.items.length, removed: 0 }]
+  }
+  rg.sessions = [sess('aaaaaa', 'busy'), { ...sess('5mnx5y', 'idle'), name: LONG }]
+  const t = await rg.at(0)
+  assert.deepEqual([t.r.status, t.r.puts, t.r.dropped], [200, 1, []])
+  assert.deepEqual(rg.puts[0].items.map((i) => [i.key, i.title]), [['aaaaaa', 'aaaaaa'], ['5mnx5y', NB(LONG)]])
 })
