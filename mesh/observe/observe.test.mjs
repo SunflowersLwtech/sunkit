@@ -6,7 +6,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { foldEvents, messages, newState, peers, prune, MESSAGES_KEPT } from './feed.mjs'
-import { send, snapshot } from './observe.mjs'
+import { send, snapshot, tick } from './observe.mjs'
+import { newGate } from './gate.mjs'
 
 const NOW = Date.parse('2026-11-03T06:00:00.000Z')
 const iso = (msAgo) => new Date(NOW - msAgo).toISOString()
@@ -165,3 +166,148 @@ test('send: when every thing is refused nothing is PUT after it (an empty replac
   await desk.close()
 })
 
+
+// ---- when a snapshot is sent (gate.mjs, through tick) ----
+// A relay whose sessions the test sets, with no delivery log; a desk that answers what the test
+// says. Every PUT the desk sees is kept: what is counted is PUTs, not looks.
+async function rig() {
+  const rg = { sessions: [], puts: [], answer: () => [200, {}, { changed: 1, removed: 0 }] }
+  const relay = await server((req, _b, res) => {
+    if (req.url === '/v1/sessions') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(rg.sessions)); return }
+    res.writeHead(404).end('{}')
+  })
+  const desk = await server((req, body, res) => {
+    const b = JSON.parse(body)
+    rg.puts.push(b)
+    const [status, headers, out] = rg.answer(b)
+    res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(out))
+  })
+  const dir = files()
+  rg.cfg = { relay: relay.url, meshToken: () => fs.readFileSync(path.join(dir, 'mesh'), 'utf8'), names: NAMES, api: desk.url, desk: 'desk', source: 'mesh', deskToken: () => fs.readFileSync(path.join(dir, 'desk'), 'utf8') }
+  rg.state = newState()
+  rg.gate = newGate()
+  rg.t0 = Date.now()
+  rg.at = (s, opts = {}) => tick(rg.cfg, rg.state, rg.gate, { now: rg.t0 + s * 1000, ...opts })
+  return rg
+}
+const sess = (ref, status) => ({ ref, name: ref, status, device: 'sunfl', agent: 'claude' })
+
+test('tick: a snapshot with no news is not sent, in whatever order the relay lists it; once a beat it is', async () => {
+  const rg = await rig()
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('bbbbbb', 'idle')]
+  assert.equal((await rg.at(0)).why, 'first')
+  assert.equal(rg.puts.length, 1)
+  assert.equal(rg.puts[0].every_s, 600)
+  rg.sessions = [sess('bbbbbb', 'idle'), sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(60)).why, null)
+  assert.equal((await rg.at(599)).why, null)
+  assert.equal(rg.puts.length, 1)
+  assert.equal((await rg.at(600)).why, 'beat')
+  assert.equal(rg.puts.length, 2)
+  assert.equal((await rg.at(660)).why, null)
+  assert.equal(rg.puts.length, 2)
+})
+
+test('tick: news is sent at the next look', async () => {
+  const rg = await rig()
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('bbbbbb', 'idle')]
+  await rg.at(0)
+  rg.sessions = [sess('aaaaaa', 'idle'), sess('bbbbbb', 'idle')]
+  const t = await rg.at(60)
+  assert.equal(t.why, 'changed')
+  assert.equal(rg.puts.length, 2)
+  assert.deepEqual(rg.puts[1].items.map((i) => [i.key, i.state]), [['aaaaaa', 'idle'], ['bbbbbb', 'idle']])
+  // A new session is news too.
+  rg.sessions = [...rg.sessions, sess('cccccc', 'busy')]
+  assert.equal((await rg.at(120)).why, 'changed')
+  assert.equal(rg.puts.length, 3)
+})
+
+test('tick: a refusal waits, longer each time, a 429 until its Retry-After; news does not cut the wait short', async () => {
+  const rg = await rig()
+  // The desk took the first snapshot; then it refuses while the mesh keeps changing (what a full
+  // day's write count looks like). A pusher that let news through a wait would PUT every look.
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(0)).why, 'first')
+  rg.answer = () => [403, {}, { error: 'only a feed token of this desk sends a feed' }]
+  rg.sessions = [sess('aaaaaa', 'idle')]
+  assert.equal((await rg.at(60)).wait_ms, 120_000)
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('bbbbbb', 'idle')]
+  assert.equal((await rg.at(120)).why, null)
+  assert.equal((await rg.at(179)).why, null)
+  assert.equal(rg.puts.length, 2)
+  assert.equal((await rg.at(180)).wait_ms, 240_000)
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('cccccc', 'idle')]
+  assert.equal((await rg.at(419)).why, null)
+  assert.equal(rg.puts.length, 3)
+  rg.answer = () => [429, { 'retry-after': '3600' }, { error: 'quota' }]
+  assert.equal((await rg.at(420)).wait_ms, 3_600_000)
+  rg.sessions = [sess('aaaaaa', 'idle'), sess('bbbbbb', 'busy')]
+  assert.equal((await rg.at(480)).why, null)
+  assert.equal((await rg.at(4019)).why, null)
+  assert.equal(rg.puts.length, 4)
+  rg.answer = () => [204, {}, {}]
+  assert.equal((await rg.at(4020)).why, 'changed')
+  assert.equal(rg.puts.length, 5)
+  // A success ends the waiting: the next news goes at the next look, and a later refusal starts at 2 minutes again.
+  rg.sessions = [sess('aaaaaa', 'idle')]
+  rg.answer = () => [400, {}, { error: 'every_s is 15 to 86400 seconds' }]
+  assert.equal((await rg.at(4080)).wait_ms, 120_000)
+  assert.equal(rg.puts.length, 6)
+})
+
+test('tick: with a gap, news waits until that long after the last send, then goes; news undone in the gap is none', async () => {
+  const rg = await rig()
+  const gap = { gap: 180 }
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(0, gap)).why, 'first')
+  rg.sessions = [sess('aaaaaa', 'idle')]
+  assert.equal((await rg.at(60, gap)).why, null)
+  assert.equal((await rg.at(179, gap)).why, null)
+  assert.equal(rg.puts.length, 1)
+  assert.equal((await rg.at(180, gap)).why, 'changed')
+  assert.equal(rg.puts.at(-1).items[0].state, 'idle')
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(240, gap)).why, null)
+  rg.sessions = [sess('aaaaaa', 'idle')]
+  assert.equal((await rg.at(360, gap)).why, null)
+  assert.equal(rg.puts.length, 2)
+  // No gap (the default): news goes at the next look.
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(420)).why, 'changed')
+})
+
+test('tick: no answer from the desk waits too (1, 2 … minutes)', async () => {
+  const rg = await rig()
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  rg.cfg.api = 'http://127.0.0.1:9' // nothing listens: fetch fails
+  assert.equal((await rg.at(0)).wait_ms, 60_000)
+  assert.equal((await rg.at(30)).why, null)
+  assert.equal((await rg.at(60)).wait_ms, 120_000)
+})
+
+test('tick: a thing the desk refused is not sent again while it is unchanged (one PUT a send, not two)', async () => {
+  const rg = await rig()
+  rg.answer = (b) => (b.items.some((i) => i.key === 'badbad') ? [422, {}, { error: 'looks_like_secret', field: 'title', key: 'mesh/badbad' }] : [200, {}, { changed: 1, removed: 0 }])
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('badbad', 'busy')]
+  const t1 = await rg.at(0)
+  assert.equal(t1.r.puts, 2)
+  assert.equal(rg.puts.length, 2)
+  // The same again: the desk holds what it took; nothing to send.
+  assert.equal((await rg.at(60)).why, null)
+  assert.equal(rg.puts.length, 2)
+  rg.sessions = [sess('aaaaaa', 'idle'), sess('badbad', 'busy')]
+  const t3 = await rg.at(120)
+  assert.equal(t3.why, 'changed')
+  assert.equal(t3.r.puts, 1)
+  assert.deepEqual(rg.puts.at(-1).items.map((i) => i.key), ['aaaaaa'])
+  // A send without it does not forget it: no news is still none, and the next news is one PUT again.
+  assert.equal((await rg.at(150)).why, null)
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('badbad', 'busy')]
+  assert.equal((await rg.at(180)).r.puts, 1)
+  assert.equal((await rg.at(210)).why, null)
+  assert.equal(rg.puts.length, 4)
+  // The refused thing changed: it is tried again.
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('badbad', 'idle')]
+  assert.equal((await rg.at(240)).r.puts, 2)
+})

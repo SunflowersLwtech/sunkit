@@ -8,7 +8,7 @@ the "see it" half.
 ```bash
 node mesh/observe/observe.mjs                          # what would be sent, as JSON; nothing sent
 node mesh/observe/observe.mjs --desk-feed              # send one snapshot to the desk
-node mesh/observe/observe.mjs --desk-feed --every 60   # and again every minute, until stopped
+node mesh/observe/observe.mjs --desk-feed --every 60   # look every minute; send what changed, until stopped
 ```
 
 Data comes from two GETs only — `/v1/sessions` (who is on) and `/v1/events` (the delivery log,
@@ -32,6 +32,27 @@ machine>": "<the desk's name>"}`; `desk-machines.json` is the mapping the N150 p
 A relay that does not answer for its sessions sends nothing (the page is never emptied); a relay
 without the delivery log still sends the sessions; a thing the desk refuses is dropped and the
 rest sent; a `429` from the log is read again on the next send.
+
+## When it sends
+
+Every send costs the desk reads and CPU, news or not, so with `--every` the relay is read every
+`--every` seconds but the desk is sent a snapshot only when it differs from the last one the desk
+took (compared as a hash of the things in key order, `gate.mjs`), and with no news once a beat
+(`--beat`, default 600 s). The beat is also the `every_s` the desk is told; the desk calls a feed
+stale after three of them (30 minutes), so a pusher that stops shows within half an hour, and one
+that is running is never near it.
+
+A mesh with many sessions has news nearly every minute (a turn starts or ends somewhere), so on a
+busy day that alone still sends most minutes. `--min-gap <s>` (default 0: none) holds news back
+until that long after the last send; it goes at the first look after, so a change shows within
+`--min-gap` + `--every` seconds and a busy hour costs at most 3600 / `--min-gap` sends.
+
+A thing the desk refused is not sent again while it is unchanged (it would be refused again and
+cost a second PUT each time). A refusal is not answered by sending again a minute later, news or
+not: a `429` waits until its `Retry-After` (an hour when it names none), another `4xx` 2, 4, 8 …
+minutes (an hour at most), no answer or a `5xx` 1, 2, 4 … minutes (ten at most); a success ends
+the wait. It prints one JSON line a send (`why`: `first`, `changed` or `beat`; `puts`: the PUTs it
+took; `wait_s` after a refusal) and nothing for a look that sends nothing.
 
 ## Running it here
 
