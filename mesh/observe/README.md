@@ -35,12 +35,17 @@ break a line), which looks the same and is no part of a run (`asName` in `feed.m
 is changed, so a key in a name is still refused and the thing left out: a random run that is not
 joined from words, and any name with a key's prefix in it (`sk-`, `glpat-`, `xoxb-`, `A3-` …),
 which the desk refuses whatever follows. A session named `sk-review-117` is not shown, as before.
-A prefix is looked for from the start of the name and right after each `-` and `_` (the desk's
-own check wants a word boundary, and there is none after a `_`: `deploy-fix_A3-…`), and one that
-starts with a capital (`A3-`, `AKIA` …) anywhere (`deploy-FIXA3-…`), and `tk_` anywhere too (it
-wants 20 capitals or digits after it, which no name has: `deploy-fixtk_…`); in a field that is
-clipped (`where` to 60), in the whole name before the clip, as a clipped key can be too short to
-match. A name exactly 64 long is not redrawn at all: the plugin cuts a session's name at 64, and a
+A prefix is looked for from the start of the name and right after each `-` and `_` (the desk
+sees one there itself since FoldRender #874, and the name is still not redrawn), and most of them
+anywhere, with a letter or a digit right before, where the desk does not see one and the run around
+it can pass for one joined from words: those that start with a capital (`A3-`, `AKIA` …:
+`deploy-FIXA3-…`), `tk_` (it wants 20 capitals or digits after it, which no name has:
+`deploy-fixtk_…`), and the lowercase ones no name has right after a letter or a digit (none in
+15,690 real note names, branch names, pull request titles and live names): `glpat-`, `ghp_`, `gh?_`,
+`github_pat_`, `frat_`, `frdk_`, `frdm_`, `frtk_`, `frinv_`, `hf_`, `xox?-` and `sk-ant-…01-`. Not
+`sk-` (`desk-` holds it), `npm_` (`pnpm_`) or `sk_live_` (`desk_live_`). In a field that is clipped
+(`where` to 60), a prefix is looked for in the whole name before the clip, as a clipped key can be
+too short to match. A name exactly 64 long is not redrawn at all: the plugin cuts a session's name at 64, and a
 key the cut goes through can be left too short for its prefix, passing for a word. Such a session
 is not shown when the desk refuses its name as it is (of 6,702 real names made session names, 128
 are cut there, and 14 of those were shown only once drawn).
@@ -51,6 +56,14 @@ machine>": "<the desk's name>"}`; `desk-machines.json` is the mapping the N150 p
 A relay that does not answer for its sessions sends nothing (the page is never emptied); a relay
 without the delivery log still sends the sessions; a thing the desk refuses is dropped and the
 rest sent; a `429` from the log is read again on the next send.
+
+The desk names only the first thing it refuses, and a session's name is in its peer and in every
+message it sent or took in the last day, each a thing of its own. So a name refused as a secret
+takes every thing with it in the same send (`alike` in `gate.mjs`): the desk checks things in order,
+so of a message's two names it is the one no thing before it had; when neither was in one, every
+thing with both goes. Before (to 2026-12-26) each was refused alone, four a send and then a wait of
+2, 4, 8 … minutes: after a restart a refused name in 12 messages held the page 14 minutes, in 40
+messages six hours.
 
 ## When it sends
 
@@ -67,13 +80,15 @@ until that long after the last send; it goes at the first look after, so a chang
 `--min-gap` + `--every` seconds and a busy hour costs at most 3600 / `--min-gap` sends.
 
 A thing the desk refused is not sent again while it is unchanged (it would be refused again and
-cost a second PUT each time). A refusal is not answered by sending again a minute later, news or
-not: a `429` waits until its `Retry-After` (an hour when it names none), another `4xx` 2, 4, 8 …
+cost a second PUT each time). When the fourth PUT of a send is refused as a secret too, every thing
+refused is left out from then on and the rest goes at the next look, with no wait (`more` in the
+line). Otherwise a refusal is not answered by sending again a minute later, news or not: a `429` waits until its `Retry-After` (an hour when it names none), another `4xx` 2, 4, 8 …
 minutes (an hour at most), no answer or a `5xx` 1, 2, 4 … minutes (ten at most); a success ends
 the wait. A send by hand (`--desk-feed` with no `--every`) tells the desk the same beat, so it does
 not make the page call a running pusher's feed stale. It prints one JSON line a send (`why`:
-`first`, `changed` or `beat`; `puts`: the PUTs it took; `wait_s` after a refusal) and nothing for a
-look that sends nothing.
+`first`, `changed` or `beat`; `puts`: the PUTs it took; `dropped`: what the desk refused, `alike`:
+how many more things had the same name; `wait_s` after a refusal) and nothing for a look that sends
+nothing.
 
 ## Running it here
 
