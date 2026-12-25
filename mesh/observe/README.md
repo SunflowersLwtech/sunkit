@@ -57,8 +57,10 @@ A thing the desk refused is not sent again while it is unchanged (it would be re
 cost a second PUT each time). A refusal is not answered by sending again a minute later, news or
 not: a `429` waits until its `Retry-After` (an hour when it names none), another `4xx` 2, 4, 8 …
 minutes (an hour at most), no answer or a `5xx` 1, 2, 4 … minutes (ten at most); a success ends
-the wait. It prints one JSON line a send (`why`: `first`, `changed` or `beat`; `puts`: the PUTs it
-took; `wait_s` after a refusal) and nothing for a look that sends nothing.
+the wait. A send by hand (`--desk-feed` with no `--every`) tells the desk the same beat, so it does
+not make the page call a running pusher's feed stale. It prints one JSON line a send (`why`:
+`first`, `changed` or `beat`; `puts`: the PUTs it took; `wait_s` after a refusal) and nothing for a
+look that sends nothing.
 
 ## Running it here
 

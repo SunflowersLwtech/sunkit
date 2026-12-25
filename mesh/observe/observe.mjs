@@ -144,8 +144,10 @@ export async function tick(cfg, state, gate, { beat = BEAT_S, gap = 0, now = Dat
   return { why, snap, r, wait_ms: wait || undefined }
 }
 
-async function once(cfg, state, every) {
-  // One send whatever changed (no --every): what a person runs by hand to see it arrive.
+async function once(cfg, state) {
+  // One send whatever changed (no --every): what a person runs by hand to see it arrive. It tells
+  // the desk the beat, as the running pusher does: told 60, the desk would call the feed stale
+  // from the third minute until the pusher next sends (with no news, seven minutes later).
   const at = new Date().toISOString()
   let snap
   try {
@@ -155,7 +157,7 @@ async function once(cfg, state, every) {
     return false
   }
   try {
-    const r = await send(cfg, snap.items, every)
+    const r = await send(cfg, snap.items, BEAT_S)
     console.log(JSON.stringify({ at, peers: snap.peers, messages: snap.messages, events: snap.events, events_error: snap.events_error, desk: r.status, changed: r.changed, removed: r.removed, error: r.error, dropped: r.dropped.length ? r.dropped : undefined }))
     return r.status >= 200 && r.status < 300
   } catch (err) {
@@ -193,7 +195,7 @@ async function main(argv) {
   const every = i >= 0 ? Number(argv[i + 1]) : 0
   if (i >= 0 && !(Number.isInteger(every) && every >= 15 && every <= 3600)) throw new Error('--every is 15 to 3600 seconds')
   if (!every) {
-    process.exitCode = (await once(cfg, state, 60)) ? 0 : 1
+    process.exitCode = (await once(cfg, state)) ? 0 : 1
     return
   }
   const b = argv.indexOf('--beat')

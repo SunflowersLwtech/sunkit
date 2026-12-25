@@ -1,13 +1,17 @@
-// mesh observe: what the desk's Mesh page is sent. Run: node --test mesh/observe/
+// mesh observe: what the desk's Mesh page is sent. Run: node --test mesh/observe/observe.test.mjs
+// (not the directory: node 22 and 24 read it as one file, and run no test).
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 import { foldEvents, messages, newState, peers, prune, MESSAGES_KEPT } from './feed.mjs'
 import { send, snapshot, tick } from './observe.mjs'
-import { newGate } from './gate.mjs'
+import { BEAT_S, newGate } from './gate.mjs'
 import { looksLikeSecret, refusedAsSecret } from './desk-rule.mjs'
 
 const NOW = Date.parse('2026-11-03T06:00:00.000Z')
@@ -368,4 +372,62 @@ test('tick: a desk that checks as the real one does takes the peer whose name lo
   const t = await rg.at(0)
   assert.deepEqual([t.r.status, t.r.puts, t.r.dropped], [200, 1, []])
   assert.deepEqual(rg.puts[0].items.map((i) => [i.key, i.title]), [['aaaaaa', 'aaaaaa'], ['5mnx5y', NB(LONG)]])
+})
+
+test('tick: a change the desk refused goes at the first look after the wait, though nothing changed since', async () => {
+  const rg = await rig()
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(0)).why, 'first')
+  rg.answer = () => [403, {}, { error: 'only a feed token of this desk sends a feed' }]
+  rg.sessions = [sess('aaaaaa', 'idle')]
+  assert.equal((await rg.at(60)).wait_ms, 120_000)
+  // From here nothing changes. The desk still holds busy (what it took), so idle is still news.
+  rg.answer = () => [200, {}, { changed: 1, removed: 0 }]
+  assert.equal((await rg.at(120)).why, null)
+  assert.equal((await rg.at(179)).why, null)
+  assert.equal(rg.puts.length, 2)
+  assert.equal((await rg.at(180)).why, 'changed')
+  assert.equal(rg.puts.length, 3)
+  assert.equal(rg.puts.at(-1).items[0].state, 'idle')
+})
+
+test('tick: refusals in a row wait 2, 4, 8 … minutes, an hour at most; 5xx in a row 1, 2, 4 … minutes, ten at most', async () => {
+  for (const [status, minutes] of [[403, [2, 4, 8, 16, 32, 60, 60, 60]], [503, [1, 2, 4, 8, 10, 10, 10]]]) {
+    const rg = await rig()
+    rg.sessions = [sess('aaaaaa', 'busy')]
+    rg.answer = () => [status, {}, { error: 'no' }]
+    const waited = []
+    let s = 0
+    for (let i = 0; i < minutes.length; i++) {
+      // Each look is the first at or after the end of the last wait, so each one sends.
+      const t = await rg.at(s)
+      waited.push(t.wait_ms / 60_000)
+      s += t.wait_ms / 1000
+    }
+    assert.deepEqual(waited, minutes, `HTTP ${status}`)
+    assert.equal(rg.puts.length, minutes.length)
+  }
+})
+
+test('--desk-feed by hand (no --every): one PUT that tells the desk the beat, as the running pusher does', async () => {
+  const puts = []
+  const relay = await server((req, _b, res) => {
+    if (req.url === '/v1/sessions') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([sess('aaaaaa', 'busy')])); return }
+    res.writeHead(404).end('{}')
+  })
+  const desk = await server((_req, body, res) => {
+    puts.push(JSON.parse(body))
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ changed: 1, removed: 0 }))
+  })
+  const dir = files()
+  const { stdout } = await promisify(execFile)(process.execPath, [fileURLToPath(new URL('./observe.mjs', import.meta.url)), '--desk-feed'], {
+    env: { PATH: process.env.PATH, MESH_HOME: dir, MESH_RELAY: relay.url, MESH_TOKEN_FILE: path.join(dir, 'mesh'), FOLDRENDER_DESK_TOKEN_FILE: path.join(dir, 'desk'), FOLDRENDER_API: desk.url },
+    timeout: 30_000,
+  })
+  assert.equal(puts.length, 1)
+  assert.equal(puts[0].every_s, BEAT_S)
+  assert.deepEqual(puts[0].items.map((i) => i.key), ['aaaaaa'])
+  const lines = stdout.trim().split('\n')
+  assert.equal(lines.length, 1)
+  assert.equal(JSON.parse(lines[0]).desk, 200)
 })
