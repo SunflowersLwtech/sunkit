@@ -1,0 +1,45 @@
+# NOTICE — show-me 统一创作 skill
+
+Copyright (c) 2026 SunflowersLwtech (刘维).
+
+本 skill 的纪律、路由与门禁为自有作品；以下第三方材料按 MIT 许可逐字吸收或改写，
+署名与许可全文见 references/ 下的 LICENSE 文件与 THIRD_PARTY_LICENSES.md。
+
+## 逐字 vendor（未改写，字节一致）
+
+- references/diagram-design/ — diagram-design v2.6.68 的全部 62 个 reference 文件
+  （44 个 type-*.md 及 primitives / style-guide / layout-budget / semantic-patterns /
+  output-spec / profiles / import-* / export* 等）。
+  Copyright (c) 2025 Cathryn Lavery. MIT. 上游：github.com/cathrynlavery/diagram-design
+  来源：本机 Claude 插件缓存 diagram-design@diagram-design 2.6.68（2026-10-09 安装）。
+  注：核对时本机 Codex 缓存另有 2.6.259（76 文件、54 型）；本次按执行计划锁定的
+  62 文件 / 44 型版本 vendor，升级须走审查 SOP（读新提交→PR→各机同步→验证）。
+
+- references/am-ste/STE.md — answer-me-with-html v0.5.11 SKILL.md 的
+  "## 6. Say less (the text in the draft)" 一节逐字摘录（STE 写作规则）。
+  Copyright (c) 2026 Answer me with HTML contributors. MIT.
+  上游：github.com/QingYunA/answer-me-with-html（钉住 5bebfd3）。
+  STE 原则源自 ASD-STE100；中文规则部分改编自 ste-zh（github.com/dualface/ste-zh）。
+  am 的编译器依赖已去掉：规则作为写作 checklist 使用，不再调用 am render。
+
+- scripts/drawio_extract.py、scripts/mermaid_extract.py、scripts/excalidraw_extract.py、
+  scripts/export_svg.py — diagram-design v2.6.68 同名脚本逐字 vendor（MIT，同上署名）。
+  用途：既有图导入的「抽取不渲染」与静态 SVG 导出。
+
+## 改写为自有（MIT 底，署名同上）
+
+- gates/geometry.py — 以 diagram-design 的 scripts/verify-geometry.py 为底改写：
+  CJK 遮罩窗口抬到 24px、比较次数显式报告（0 次=规则不适用）、遮罩 vs 连接线、
+  图表型 NO APPLICABLE OBJECTS、多图按 <svg> 拆分、可选 --render 实测。
+- gates/selfcontained.py — 以 diagram-design 的 skills/diagram-design/scripts/self_check.py
+  单文件安全与 a11y 契约部分为底改写。
+- gates/contrast.py、gates/fontload.py、gates/prose-budget.py — 自有实现。
+- references/type-index.md — 对 diagram-design SKILL.md §3 选型表的自有蒸馏（MIT 材料衍生）。
+
+## 退役（不再依赖、不留 adapter）
+
+- archify（tt-a1i/archify，MIT）：交互查看器运行时整个剔除；交互阅读由
+  FoldRender 画布（foldrender canvas）覆盖。archify-env.sh / archify-page.mjs 删除。
+- answer-me-with-html 编译器（MIT）：STE 规则吸收后不再调用；amwh-env.sh 删除。
+- drawio-skill：降级为 .drawio 格式互通工具，不再是画图入口。
+- diagram-design 插件运行时：静态图不再调用插件；知识已 vendor，门禁已自有。

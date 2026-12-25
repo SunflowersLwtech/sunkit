@@ -1,7 +1,7 @@
 {
   "name": "show-me",
-  "version": "1.1.0",
-  "description": "Delivery discipline for anything you show another person: information belongs on the canvas, prose budgets keep pages self-contained, and a handoff table picks the renderer - static diagrams (diagram-design), browser-explored interactive system diagrams (archify), or one-page HTML explainers (answer-me-with-html). Works standalone; every renderer is optional.",
+  "version": "1.2.0",
+  "description": "Delivery discipline for anything you show another person: information belongs on the canvas, prose budgets keep pages self-contained, and one routing table picks the path - write HTML/SVG from vendored diagram knowledge (44 types, MIT), verify with own gates, publish to FoldRender (pages, canvases, rooms). No renderer plugins or adapters; static delivery renders in the browser.",
   "author": {
     "name": "SunflowersLwtech"
   },
