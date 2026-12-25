@@ -2,6 +2,7 @@
 // the clock.
 //
 //   digest(items, every)              one hash for one snapshot, however it was put together
+//   alike(items, i, field)            what else the desk refuses for the name it refused items[i] for
 //   withoutRefused(gate, items)       what the desk refused before, left out while it is unchanged
 //   due(gate, hash, now, beatMs, gapMs)   'first' | 'changed' | 'beat' | null (nothing to send)
 //   settle(gate, hash, now, answer)   remembers a success; after a refusal, how long to wait
@@ -34,6 +35,45 @@ const byKey = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
 /** One hash for a snapshot: its things in key order, each with its keys in order. */
 export function digest(items, every) {
   return sha(stableJson({ every_s: every, items: [...items].sort(byKey) }))
+}
+
+/** The strings in a thing a name can be: its title and each string in its body. */
+export function texts(item) {
+  const out = new Set([String(item?.title ?? '')])
+  const walk = (v) => {
+    if (typeof v === 'string') out.add(v)
+    else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x)
+  }
+  walk(item?.body)
+  return out
+}
+
+/**
+ * The keys of what the desk refuses for the reason it refused items[i] as a secret (in `field`),
+ * and the names that reason is in. A session's name is in its peer and in each message it sent or
+ * took, and the desk names only the first thing it refuses: one a PUT, a name in 40 messages took
+ * ten sends and six hours of waits (2026-12-26). So every thing that has the name goes at once.
+ * The name is the string in `field`; for a message's title, which is its two names (from → to), the
+ * one of them the things before it in the list do not have: the desk checks them in order and stops
+ * at the one it refuses, so what they have passed. When neither is in one (both sessions gone), a
+ * thing with both is refused all the same (it has the one the desk found). No name, or none left: the
+ * thing alone, as before.
+ */
+export function alike(items, i, field) {
+  const it = items[i]
+  let names = []
+  if (field === 'title') {
+    const from = it.body?.from?.name, to = it.body?.to?.name
+    names = it.kind === 'message' && typeof from === 'string' && typeof to === 'string' && it.title === `${from} → ${to}` ? [from, to] : [String(it.title ?? '')]
+  } else if (/^body\./.test(String(field))) {
+    const v = String(field).split('.').slice(1).reduce((o, k) => o?.[k], it.body)
+    if (typeof v === 'string') names = [v]
+  }
+  const passed = new Set(items.slice(0, i).flatMap((x) => [...texts(x)]))
+  names = [...new Set(names)].filter((n) => n && !passed.has(n))
+  if (!names.length) return { names, keys: [it.key] }
+  const keys = items.slice(i + 1).filter((x) => { const t = texts(x); return names.every((n) => t.has(n)) }).map((x) => x.key)
+  return { names, keys: [it.key, ...keys] }
 }
 
 export function newGate() {

@@ -47,17 +47,22 @@ const clip = (s, n) => (s == null ? undefined : String(s).slice(0, n))
 // which no run of key characters takes in. The rest of the name is sent as it is, so a key in it
 // is still refused: a random run not joined from words, and a known prefix (the desk refuses one
 // whatever follows it, so nothing in a name that has one is redrawn: sk-review-117 stays out;
-// one right after a _ or a word in capitals counts too, which the desk alone would not see: hasPrefix),
+// one right after a word counts too, which the desk alone would not see: hasPrefix),
 // and a name of 64, which may be a longer one cut inside a key (CUT).
 // A name the desk refuses is left out until it changes (gate.mjs).
-// The desk's prefixes, as it writes them (desk.js 165-181 at 4a1695ea):
+// The desk's prefixes (desk.js 181-204 at 503e2216), each written with \b as before: since #874 the
+// desk takes any character but a letter or a digit before one as its start, which is \b and right
+// after a _, and hasPrefix looks there as well.
 const SECRET_RES = [
-  /\bsk-[A-Za-z0-9_-]{8,}/, /\bghp_[A-Za-z0-9]{8,}/, /\bgithub_pat_/, /\bgh[ousr]_[A-Za-z0-9]{8,}/, /\bfrat_[A-Za-z0-9]/, /\bfrdk_[A-Za-z0-9]/,
+  /\bsk-[A-Za-z0-9_-]{8,}/, /\bghp_[A-Za-z0-9]{8,}/, /\bgithub_pat_/, /\bgh[ousr]_[A-Za-z0-9]{8,}/, /\bfrat_[A-Za-z0-9]/, /\bfrdk_[A-Za-z0-9_-]/,
   /\bAKIA[0-9A-Z]{12,}/, /\bASIA[0-9A-Z]{12,}/, /\bxox[abprs]-/, /-----BEGIN [A-Z ]*KEY/,
   /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
   /[?&]k=[A-Za-z0-9_-]{6,}/, /\btk_[0-9A-Z]{20,}/,
   /\bglpat-[A-Za-z0-9_-]{8,}/, /\bAIza[A-Za-z0-9_-]{8,}/, /\bsk_live_[A-Za-z0-9]/, /\bhf_[A-Za-z0-9]{8,}/, /\bnpm_[A-Za-z0-9]{8,}/, /\bSG\.[A-Za-z0-9_-]{8,}/, /\bfrdm_[A-Za-z0-9_-]{8,}/,
   /\bA3-[0-9A-Z]{6}-[0-9A-Z]{5,6}-/,
+  // A workspace agent's token and a design partner's code (#874); frinv_'s first may be - or _, and
+  // so may frdk_'s above (base64url, as frdm_'s), though the desk writes frdk_[A-Za-z0-9].
+  /\bfrtk_[A-Za-z0-9]/, /\bfrinv_[A-Za-z0-9_-]/,
 ]
 const KEY_RUN = /[A-Za-z0-9+/_=-]{32,}/g
 // What the desk lets through however random it looks: a commit sha, a UUID, a Feishu open id.
@@ -80,14 +85,17 @@ function entropy(s) {
 /** A part the desk refuses as random-looking (its randomPart) and lets through as a name. */
 const namePart = (part) => part.length >= 32 && !COMMON_ID.test(part) && joinedName(part) && entropy(part) > 3.5
 
-// A key's prefix in a name, looked for from the start and from right after each - and _. The
-// desk's prefixes start at a word boundary (\b), and there is none after a _: in deploy-fix_A3-…
-// it does not see a 1Password key's A3-, and the run around it can pass for one joined from words.
-// One that starts with a capital (A3-, AKIA, ASIA, AIza, SG.) is looked for anywhere: a key can
-// follow a word in capitals with nothing between (deploy-FIXA3-…). So is tk_, which wants 20
-// capitals or digits after it, as no name has: a key can follow a word in lower case as well
-// (deploy-fixtk_…). Another lowercase one can't be (desk- holds sk-).
-const ANYWHERE = SECRET_RES.filter((re) => /^\\b(?:[A-Z]|tk_)/.test(re.source)).map((re) => new RegExp(re.source.slice(2)))
+// A key's prefix in a name, looked for from the start and from right after each - and _ (where
+// the desk's \b sees no start: deploy-fix_A3-…). Most are looked for anywhere as well, a letter or a
+// digit right before: there the desk does not see one (deploy-fixglpat-…), and the run around it can
+// pass for one joined from words. Those that start with a capital (A3-, AKIA, ASIA, AIza, SG.): a key
+// can follow a word in capitals (deploy-FIXA3-…). tk_, which wants 20 capitals or digits after it, as
+// no name has. And the lowercase ones no name has right after a letter or a digit (none in 15,690
+// note names, branch names, pull request titles and live names, 2026-12-26): glpat-, ghp_, gh?_,
+// github_pat_, frat_, frdk_, frdm_, frtk_, frinv_, hf_, xox?-, and Anthropic's sk-ant-…01-. Not the
+// rest: sk- (desk- holds it), npm_ (pnpm_), sk_live_ (desk_live_).
+const ANYWHERE_LEAD = /^\\b(?:[A-Z]|tk_|glpat-|ghp_|gh\[ousr\]_|github_pat_|fr(?:at|dk|dm|tk|inv)_|hf_|xox)/
+const ANYWHERE = [...SECRET_RES.filter((re) => ANYWHERE_LEAD.test(re.source)).map((re) => new RegExp(re.source.slice(2))), /sk-ant-[a-z]+\d\d-/]
 const hasPrefix = (t) => ANYWHERE.some((re) => re.test(t)) || [0, ...[...t.matchAll(/[-_]/g)].map((m) => m.index + 1)].some((i) => SECRET_RES.some((re) => re.test(t.slice(i))))
 // The plugin cuts a session's name at 64 (sanitizeName, packages/peer-agent/src/session-identity.ts),
 // and the cut can leave a key too short for its prefix (glpat- wants 8 after it, A3- two groups),

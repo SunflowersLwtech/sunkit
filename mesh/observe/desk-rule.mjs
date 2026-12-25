@@ -1,29 +1,50 @@
 // The desk's own check for what looks like a secret, for the tests only (observe.test.mjs): what
 // it refuses in a feed thing, so a test can put what feed.mjs sends through it. Copied as it
-// stands from FoldRender workers/artifacts/src/desk.js at 4a1695ea (lines 158, 162-263, 288-289,
-// 313-315, 337-348); refusedAsSecret is cleanItem's and cleanBody's checks of a feed thing's
-// strings (desk.js 392-404, 352-387). Copy it again when the desk's rule changes.
+// stands from FoldRender workers/artifacts/src/desk.js at 503e2216 (the same lines as at 9ff98031,
+// #874: a prefix after any character but a letter or a digit, frtk_ and frinv_): lines 145, 163,
+// 165-286, 311-312, 336-338, 360-371. refusedAsSecret is cleanItem's and cleanBody's checks of a
+// feed thing's strings (desk.js 375-409, 415-430): the product is asked whole, then cut to 24.
+// Copy it again when the desk's rule changes.
+const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 const squash = (s) => String(s ?? "").replace(/[\s\u00a0]+/g, " ").trim();
 
 // Looks like a secret: the prefixes of the keys we and our vendors issue, a
 // private key, a JWT, a page link's key, a mesh token, or a long run of
 // random-looking characters.
+// A prefix starts a key wherever no letter or digit is just before it: after a
+// space, a -, a /, a _, a : or =, a quote, a bracket, a Chinese character
+// (密钥sk-…). Not \b: _ is a word character, so \b saw no start in x_glpat-… or
+// deploy-fix_A3-…, and a key too short for a random run (x_glpat- and 20 is 28
+// characters) was let through whole (2026-12-26). A letter or a digit before
+// it still makes it part of a word: desk-memory, task-runner. The cost, taken
+// by choice: a word, a _ and a prefix with a body long enough for a key is
+// taken for one (fix_npm_packages, load_hf_tokenizer); none was found in the
+// desk's own strings, note names or branch names. MASK_RES is made from this
+// list, so such a key is hidden where it stands: x_[hidden].
+const prefixed = (...res) => res.map((re) => new RegExp(`(?<![A-Za-z0-9])${re.source}`));
 const SECRET_RES = [
-  /\bsk-[A-Za-z0-9_-]{8,}/, /\bghp_[A-Za-z0-9]{8,}/, /\bgithub_pat_/, /\bgh[ousr]_[A-Za-z0-9]{8,}/, /\bfrat_[A-Za-z0-9]/, /\bfrdk_[A-Za-z0-9]/,
-  /\bAKIA[0-9A-Z]{12,}/, /\bASIA[0-9A-Z]{12,}/, /\bxox[abprs]-/, /-----BEGIN [A-Z ]*KEY/,
+  ...prefixed(/sk-[A-Za-z0-9_-]{8,}/, /ghp_[A-Za-z0-9]{8,}/, /github_pat_/, /gh[ousr]_[A-Za-z0-9]{8,}/, /frat_[A-Za-z0-9]/, /frdk_[A-Za-z0-9]/),
+  ...prefixed(/AKIA[0-9A-Z]{12,}/, /ASIA[0-9A-Z]{12,}/, /xox[abprs]-/), /-----BEGIN [A-Z ]*KEY/,
   // A JWT starts where a run of its characters starts: tried at every eyJ of
   // one long run (eyJ-eyJ-…), the match would go back over the run each time.
   /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
-  /[?&]k=[A-Za-z0-9_-]{6,}/, /\btk_[0-9A-Z]{20,}/,
+  /[?&]k=[A-Za-z0-9_-]{6,}/, ...prefixed(/tk_[0-9A-Z]{20,}/),
   // The prefixes the first list missed, found by trying current token formats
   // through it (2026-10-29): a GitLab personal token (glpat- and 20 characters
   // is 26, under the 32 a random run takes), a Google key, a Stripe live
   // secret, Hugging Face, npm, SendGrid, and our own machine tokens (frdm_).
-  // The CLI's PACK_SECRET_RE holds the same prefixes.
-  /\bglpat-[A-Za-z0-9_-]{8,}/, /\bAIza[A-Za-z0-9_-]{8,}/, /\bsk_live_[A-Za-z0-9]/, /\bhf_[A-Za-z0-9]{8,}/, /\bnpm_[A-Za-z0-9]{8,}/, /\bSG\.[A-Za-z0-9_-]{8,}/, /\bfrdm_[A-Za-z0-9_-]{8,}/,
+  // The CLI's PACK_SECRET_RE holds the same prefixes, with no start at all
+  // (grep -E has no lookbehind), so it already finds one after a _.
+  ...prefixed(/glpat-[A-Za-z0-9_-]{8,}/, /AIza[A-Za-z0-9_-]{8,}/, /sk_live_[A-Za-z0-9]/, /hf_[A-Za-z0-9]{8,}/, /npm_[A-Za-z0-9]{8,}/, /SG\.[A-Za-z0-9_-]{8,}/, /frdm_[A-Za-z0-9_-]{8,}/),
   // (ASIA, next to AKIA above: an AWS key id issued by STS for a while.)
   // A 1Password Secret Key: A3-, then groups of six and five.
-  /\bA3-[0-9A-Z]{6}-[0-9A-Z]{5,6}-/,
+  ...prefixed(/A3-[0-9A-Z]{6}-[0-9A-Z]{5,6}-/),
+  // A workspace agent's token (frtk_, then the workspace's 16 hex) and a design
+  // partner's code (frinv_, then 32 of base64url: its first may be - or _), as
+  // the CLI's PACK_SECRET_RE has them. Long enough for a random run, but not
+  // in the path of a link the desk lets through (github.com, foldrender.dev),
+  // which is not scored: there one was written and read back whole (2026-12-26).
+  ...prefixed(/frtk_[A-Za-z0-9]/, /frinv_[A-Za-z0-9_-]/),
 ];
 const LONG_RUN = /[A-Za-z0-9+/_=-]{32,}/g;
 // Long, random-looking and common on a desk: a full commit sha, a UUID, a
@@ -126,12 +147,11 @@ export function linkOk(u) {
   }
 }
 
-const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 /** The field of a feed thing the desk refuses as a secret (key, title, product, body…), or null. */
 export function refusedAsSecret(item) {
   if (!KEY_RE.test(String(item.key)) || looksLikeSecret(item.key)) return "key";
   if (looksLikeSecret(squash(item.title))) return "title";
-  if (item.product && looksLikeSecret(squash(item.product).slice(0, 24))) return "product";
+  if (item.product && looksLikeSecret(squash(item.product))) return "product";
   const body = (v, path) => {
     if (typeof v === "string") return looksLikeSecret(v) ? path : null;
     if (Array.isArray(v)) {

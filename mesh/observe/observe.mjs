@@ -35,7 +35,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { foldEvents, messages, newState, peers, prune } from './feed.mjs'
-import { BEAT_S, digest, due, newGate, noteRefused, settle, withoutRefused } from './gate.mjs'
+import { alike, BEAT_S, digest, due, newGate, noteRefused, settle, withoutRefused } from './gate.mjs'
 
 const TIMEOUT_MS = 15_000
 const EVENT_PAGE = 500
@@ -96,8 +96,11 @@ export async function snapshot(cfg, state, now = Date.now()) {
 
 /**
  * Sends a snapshot to the desk. A thing the desk refuses (400/422 naming its key: a name that
- * looks like a secret, say) is left out and the rest sent again, three times at most. `puts` is
- * how many PUTs it took; `retryAfterS` is a 429's Retry-After.
+ * looks like a secret, say) is left out and the rest sent again, three times at most; refused as a
+ * secret, so is every thing with the same name in it (gate.mjs alike: `like` names the one the desk
+ * refused). `puts` is how many PUTs it took; `retryAfterS` is a 429's Retry-After. `more`: the
+ * fourth was refused as a secret too, each of the four in the snapshot and left out now, so the
+ * rest can go at the next look.
  */
 export async function send(cfg, items, every) {
   let left = items
@@ -115,10 +118,19 @@ export async function send(cfg, items, every) {
     const prefix = `${cfg.source}/`
     const bad = (r.status === 400 || r.status === 422) && out?.key ? String(out.key).startsWith(prefix) ? String(out.key).slice(prefix.length) : String(out.key) : null
     if (!bad) return { status: r.status, changed: out?.changed, removed: out?.removed, error: r.ok ? undefined : out?.error, dropped, puts, retryAfterS }
+    const at = left.findIndex((it) => it.key === bad)
+    // A key not in what was sent: leaving nothing out would only send the same again.
+    if (at < 0) return { status: r.status, error: out?.error, dropped, puts }
+    const same = out.error === 'looks_like_secret' ? alike(left, at, out.field) : { keys: [bad] }
     dropped.push({ key: bad, error: out.error, field: out.field })
-    left = left.filter((it) => it.key !== bad)
+    for (const k of same.keys) if (k !== bad) dropped.push({ key: k, like: bad })
+    const gone = new Set(same.keys)
+    left = left.filter((it) => !gone.has(it.key))
     // Everything was refused: an empty replace would wipe the page and read as success.
-    if (i === 3 || left.length === 0) return { status: r.status, error: out?.error ?? 'every thing was refused', dropped, puts }
+    if (i === 3 || left.length === 0) {
+      const more = left.length > 0 && dropped.every((d) => d.like || d.error === 'looks_like_secret')
+      return { status: r.status, error: out?.error ?? 'every thing was refused', dropped, puts, ...(more ? { more } : {}) }
+    }
   }
   return { status: 0, dropped, puts: 4 }
 }
@@ -144,9 +156,14 @@ export async function tick(cfg, state, gate, { beat = BEAT_S, gap = 0, now = Dat
   // that. (Not withoutRefused(gate, items): it forgets what is not in the list it is given, and
   // items has the earlier refusals taken out already.)
   const refused = new Set(r.dropped.map((d) => d.key))
-  const wait = settle(gate, digest(items.filter((it) => !refused.has(it.key)), beat), now, r)
+  // The desk took nothing, but what it refused (as secrets, four times) is left out from now on:
+  // the rest goes at the next look, not after a wait that stops the page.
+  const wait = r.more ? 0 : settle(gate, digest(items.filter((it) => !refused.has(it.key)), beat), now, r)
   return { why, snap, r, wait_ms: wait || undefined }
 }
+
+/** What a send's refusals print as: the desk's own, and how many more had the same name. */
+const refusals = (r) => ({ dropped: r.dropped.some((d) => !d.like) ? r.dropped.filter((d) => !d.like) : undefined, alike: r.dropped.filter((d) => d.like).length || undefined })
 
 async function once(cfg, state) {
   // One send whatever changed (no --every): what a person runs by hand to see it arrive. It tells
@@ -162,7 +179,7 @@ async function once(cfg, state) {
   }
   try {
     const r = await send(cfg, snap.items, BEAT_S)
-    console.log(JSON.stringify({ at, peers: snap.peers, messages: snap.messages, events: snap.events, events_error: snap.events_error, desk: r.status, changed: r.changed, removed: r.removed, error: r.error, dropped: r.dropped.length ? r.dropped : undefined }))
+    console.log(JSON.stringify({ at, peers: snap.peers, messages: snap.messages, events: snap.events, events_error: snap.events_error, desk: r.status, changed: r.changed, removed: r.removed, error: r.error, ...refusals(r) }))
     return r.status >= 200 && r.status < 300
   } catch (err) {
     console.log(JSON.stringify({ at, peers: snap.peers, messages: snap.messages, desk: 'failed', error: String(err?.message ?? err).slice(0, 200) }))
@@ -182,7 +199,7 @@ async function look(cfg, state, gate, beat, gap) {
   // A look that sends nothing prints nothing: one line a send (and its PUTs) is what is counted.
   if (!t.why) return
   const { snap, r } = t
-  console.log(JSON.stringify({ at, why: t.why, peers: snap.peers, messages: snap.messages, events: snap.events, events_error: snap.events_error, desk: r.status || 'failed', puts: r.puts, changed: r.changed, removed: r.removed, error: r.error, dropped: r.dropped.length ? r.dropped : undefined, wait_s: t.wait_ms ? Math.round(t.wait_ms / 1000) : undefined }))
+  console.log(JSON.stringify({ at, why: t.why, peers: snap.peers, messages: snap.messages, events: snap.events, events_error: snap.events_error, desk: r.status || 'failed', puts: r.puts, changed: r.changed, removed: r.removed, error: r.error, ...refusals(r), more: r.more, wait_s: t.wait_ms ? Math.round(t.wait_ms / 1000) : undefined }))
 }
 
 async function main(argv) {
