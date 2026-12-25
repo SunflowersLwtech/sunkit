@@ -26,6 +26,20 @@ One `peer` thing per session (key its ref): state `busy`/`idle`/`away`/`unknown`
 `via`. A body carries only what changes with the state — no ages, no last-seen times — so a
 snapshot with no news writes nothing on the desk.
 
+The desk refuses a thing with anything in it that looks like a secret, and a long name can: a
+session named `fluentdojo-context-collector-extension` is a run of 38 key characters that looks
+random to it. The desk itself lets such a name through when asked to read it as a name (a run
+joined from words at `-` and `_`, its `joinedName`), and a key hardly ever splits that way; so in
+a part it refuses only for that, the `-` and `_` are drawn as `‑` (U+2011, a hyphen that does not
+break a line), which looks the same and is no part of a run (`asName` in `feed.mjs`). Nothing else
+is changed, so a key in a name is still refused and the thing left out: a random run that is not
+joined from words, and any name with a key's prefix in it (`sk-`, `glpat-`, `xoxb-`, `A3-` …),
+which the desk refuses whatever follows. A session named `sk-review-117` is not shown, as before.
+A prefix is looked for from the start of the name and right after each `-` and `_` (the desk's
+own check wants a word boundary, and there is none after a `_`: `deploy-fix_A3-…`), and one that
+starts with a capital (`A3-`, `AKIA` …) anywhere (`deploy-FIXA3-…`); in a field that is clipped
+(`where` to 60), in the whole name before the clip, as a clipped key can be too short to match.
+
 The desk's names for machines are `MESH_DESK_MACHINES`, a JSON file of `{"<device or herdr
 machine>": "<the desk's name>"}`; `desk-machines.json` is the mapping the N150 pusher runs with.
 
@@ -51,8 +65,10 @@ A thing the desk refused is not sent again while it is unchanged (it would be re
 cost a second PUT each time). A refusal is not answered by sending again a minute later, news or
 not: a `429` waits until its `Retry-After` (an hour when it names none), another `4xx` 2, 4, 8 …
 minutes (an hour at most), no answer or a `5xx` 1, 2, 4 … minutes (ten at most); a success ends
-the wait. It prints one JSON line a send (`why`: `first`, `changed` or `beat`; `puts`: the PUTs it
-took; `wait_s` after a refusal) and nothing for a look that sends nothing.
+the wait. A send by hand (`--desk-feed` with no `--every`) tells the desk the same beat, so it does
+not make the page call a running pusher's feed stale. It prints one JSON line a send (`why`:
+`first`, `changed` or `beat`; `puts`: the PUTs it took; `wait_s` after a refusal) and nothing for a
+look that sends nothing.
 
 ## Running it here
 

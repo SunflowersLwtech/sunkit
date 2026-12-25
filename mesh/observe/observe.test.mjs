@@ -1,13 +1,18 @@
-// mesh observe: what the desk's Mesh page is sent. Run: node --test mesh/observe/
+// mesh observe: what the desk's Mesh page is sent. Run: node --test mesh/observe/observe.test.mjs
+// (not the directory: node 22 and 24 read it as one file, and run no test).
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { foldEvents, messages, newState, peers, prune, MESSAGES_KEPT } from './feed.mjs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+import { foldEvents, joinedName, messages, newState, peers, prune, MESSAGES_KEPT } from './feed.mjs'
 import { send, snapshot, tick } from './observe.mjs'
-import { newGate } from './gate.mjs'
+import { BEAT_S, newGate } from './gate.mjs'
+import { joinedName as deskJoinedName, looksLikeSecret, refusedAsSecret } from './desk-rule.mjs'
 
 const NOW = Date.parse('2026-11-03T06:00:00.000Z')
 const iso = (msAgo) => new Date(NOW - msAgo).toISOString()
@@ -26,6 +31,48 @@ test('peers: one a session, its state in the desk\'s words, its machine by the d
   assert.equal(out[1].body.where, 'obsun')
   // Nothing that changes every minute: a snapshot with no news writes nothing on the desk.
   for (const p of out) assert.ok(!('age_s' in p.body) && !('last_seen' in p.body) && !('cwd' in p.body))
+})
+
+// The session whose peer never showed (5mnx5y, 2026-12-25): the desk took its name for a key.
+const LONG = 'fluentdojo-context-collector-extension'
+const NB = (s) => s.replace(/[-_]/g, '\u2011')
+
+test('peers: a name joined from words that the desk would refuse as a secret is sent with ‑ for its - and _, and the desk takes it; any other name as it is', () => {
+  const odd = [
+    { ref: '5mnx5y', name: LONG, account: 'duocode', device: 'm4', status: 'idle', agent: 'claude', model: 'claude-opus-5-5', cwd: '/Users/x/Developer/products/_worktrees/hipimind_voice_contract_suite_rewrite' },
+    { ref: 'fdx125', name: 'foldrender-desk-export-into-repo-2026-12-25', account: 'duocode', device: 'aws-sin-8c32g-261016', status: 'busy', agent: 'claude', repo: 'sunkit' },
+  ]
+  // A key's prefix in a name: the desk refuses it whatever follows, and so it is sent as it is
+  // and still refused, as before this name was redrawn at all (left out until it changes).
+  const keyed = [
+    { ref: 'sk0117', name: 'sk-review-117-feedkey', account: 'duocode', device: 'm4', status: 'busy' },
+    { ref: 'sk0118', name: 'sk-review-117-context-collector-extension', account: 'duocode', device: 'm4', status: 'busy' },
+    { ref: 'frdm01', name: 'frdm_context_collector_extension_notes', account: 'duocode', device: 'm4', status: 'busy' },
+  ]
+  const plain = [
+    { ref: 'aaaaaa', name: 'sunkit-feedkey', account: 'duocode', device: 'sunfl', status: 'busy', agent: 'claude', model: 'claude-opus-5-5', repo: 'sunkit' },
+    { ref: 'bbbbbb', name: 'foldrender-kind-的-ASCII-图标', account: 'duocode', device: 'm2', status: 'idle', cwd: '/Users/x/Developer/products/foldrender' },
+    { ref: 'cccccc', name: 'RK1828/RK3818/M50-固件外设问题', account: 'owner', device: 'm4', status: 'idle', repo: 'obsun' },
+    { ref: 'dddddd', name: 'feishu-assistant', account: 'owner', device: 'n150', status: 'busy', cwd: '/opt/data/feishu-cc' },
+    { ref: 'eeeeee', name: '0123abcd-0123-4567-89ab-0123456789ab', account: 'duocode', device: 'm4', status: 'idle' },
+  ]
+  // The gauge sees them: as the relay names them, the desk refuses the odd ones and only those.
+  for (const s of [...odd, ...keyed]) assert.equal(refusedAsSecret({ key: s.ref, title: s.name, body: {} }), 'title', s.name)
+  assert.ok(looksLikeSecret('hipimind_voice_contract_suite_rewrite'))
+  for (const s of plain) assert.equal(refusedAsSecret({ key: s.ref, title: s.name, body: {} }), null, s.name)
+  const out = peers([...odd, ...plain], NAMES)
+  assert.deepEqual(out.map((p) => [p.key, refusedAsSecret(p)]), [...odd, ...plain].map((s) => [s.ref, null]))
+  const kept = peers(keyed, NAMES)
+  assert.deepEqual(kept.map((p) => [p.key, p.title, refusedAsSecret(p)]), keyed.map((s) => [s.ref, s.name, 'title']))
+  // Drawn the same: only - and _ became ‑; the key is still the ref, and so is body.ref.
+  assert.equal(out[0].title, NB(LONG))
+  assert.equal(out[0].body.where, NB('hipimind_voice_contract_suite_rewrite'))
+  assert.equal(out[0].body.ref, '5mnx5y')
+  assert.equal(out[1].title, NB('foldrender-desk-export-into-repo-2026-12-25'))
+  assert.equal(out[1].body.machine, 'aws-sin')
+  assert.deepEqual(out.slice(2).map((p) => p.title), plain.map((s) => s.name))
+  assert.deepEqual(out.slice(2).map((p) => p.body.where), ['sunkit', 'foldrender', 'obsun', 'feishu-cc', undefined])
+  assert.equal(out[2].body.model, 'claude-opus-5-5')
 })
 
 const ev = (seq, msg, state, extra = {}) => ({
@@ -48,6 +95,152 @@ test('messages: sent then delivered is one message, delivered, with the relay\'s
   assert.ok(!('content' in a.body))
   // A message still waiting has no delivery fields.
   assert.ok(!('at' in out[0].body) && !('latency_ms' in out[0].body) && !('via' in out[0].body))
+})
+
+test('messages: a name the desk would refuse as a secret is sent with ‑ for its - and _, in the title and in from/to', () => {
+  const sent = { seq: 1, msg_id: 'msg_X', state: 'sent', bytes: 90, sent_at: iso(60_000), from: { account: 'duocode', name: LONG, ref: '5mnx5y', device: 'm4' }, to: { account: 'owner', name: 'feishu-assistant', ref: '88ex02', device: 'n150' } }
+  assert.equal(refusedAsSecret({ key: 'msg_X', title: `${LONG} → feishu-assistant`, body: {} }), 'title')
+  const [m] = messages(foldEvents(newState(), [sent]), { m4: 'M4', n150: 'N150' }, { now: NOW })
+  assert.equal(refusedAsSecret(m), null)
+  assert.equal(m.title, `${NB(LONG)} → feishu-assistant`)
+  assert.deepEqual([m.body.from.name, m.body.from.ref, m.body.to.name], [NB(LONG), '5mnx5y', 'feishu-assistant'])
+})
+
+// Fake keys in the formats their vendors publish, the body random from a seeded stream (the same
+// on every run): none is a real key. The desk refuses each as it is; it must refuse each still
+// once sent as a name, alone, after a name joined from words, and as who sent a message.
+function stream(seed) {
+  let a = seed >>> 0
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), a | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  return (abc, n) => Array.from({ length: n }, () => abc[Math.floor(next() * abc.length)]).join('')
+}
+const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+const UPDIG = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+const B64URL = `${ALNUM}-_`
+const FAKE_KEYS = {
+  'GitLab glpat-': (r) => `glpat-${r(B64URL, 20)}`,
+  'Slack xoxb-': (r) => `xoxb-${r('0123456789', 12)}-${r('0123456789', 13)}-${r(ALNUM, 24)}`,
+  'Stripe sk_live_': (r) => `sk_live_${r(ALNUM, 24)}`,
+  '1Password A3-': (r) => `A3-${r(UPDIG, 6)}-${r(UPDIG, 6)}-${r(UPDIG, 5)}-${r(UPDIG, 5)}-${r(UPDIG, 5)}-${r(UPDIG, 5)}`,
+  'tk_': (r) => `tk_${r(UPDIG, 26)}`,
+  'FoldRender frdm_': (r) => `frdm_${r(B64URL, 24)}`,
+  '32 random bytes, base64url': (r) => r(B64URL, 43),
+}
+const fakeKeys = (n) => {
+  const r = stream(119)
+  return Object.entries(FAKE_KEYS).map(([format, make]) => [format, Array.from({ length: n }, () => make(r))])
+}
+
+test('peers and messages: a key in a name is still refused, alone, after a name joined from words, or as who sent a message', () => {
+  const tally = []
+  for (const [format, keys] of fakeKeys(400)) {
+    let named = 0, peer = 0, joined = 0, slashed = 0, from = 0
+    for (const k of keys) {
+      if (refusedAsSecret({ key: 'zzzzzz', title: k, body: {} }) === 'title') named++
+      const [p, j, sl] = peers([{ ref: 'zzzzzz', name: k }, { ref: 'yyyyyy', name: `${LONG} ${k}` }, { ref: 'xxxxxx', name: `${LONG}/${k}` }])
+      // Sent as the relay names it: the key is not redrawn, so the desk refuses it.
+      if (refusedAsSecret(p) === 'title' && p.title === k) peer++
+      if (refusedAsSecret(j) === 'title' && j.title.endsWith(` ${k}`)) joined++
+      if (refusedAsSecret(sl) === 'title' && sl.title.endsWith(`/${k}`)) slashed++
+      const sent = { seq: 1, msg_id: 'msg_K', state: 'sent', sent_at: iso(60_000), from: { name: k, ref: 'zzzzzz' }, to: { name: LONG, ref: '5mnx5y' } }
+      const [m] = messages(foldEvents(newState(), [sent]), {}, { now: NOW })
+      if (refusedAsSecret(m) && m.body.from.name === k) from++
+    }
+    tally.push(`${format}: ${named} ${peer} ${joined} ${slashed} ${from}`)
+  }
+  const all = Object.keys(FAKE_KEYS).map((f) => `${f}: 400 400 400 400 400`)
+  assert.deepEqual(tally, all, 'of 400: refused as named; refused with the key sent as it is: alone, after a name and a space, after a name and a /, as who sent a message')
+})
+
+// The desk's prefixes start at a word boundary (\b), and there is none right after a _, nor right
+// after a letter: a key glued to a word in capitals (A3- after FIX) is hidden from it as well.
+const SHORT = 'deploy-fix'
+const glued = (k) => [`${SHORT}_${k}`, `${LONG}_${k}`]
+const capsGlued = (k) => `deploy-FIX${k}`
+// The review's case (a made-up key in 1Password's shape): each group reads as a short tag, so a run
+// with it after a _ passes for one joined from words, and the desk's \bA3- does not fire there.
+// Put together here, so that no key-shaped text is in the repository.
+const A3_REVIEW = ['A3', 'QWERTY', '482KLM', 'ZXCVB', '73PQR', 'MNBVC', '19283'].join('-')
+
+test('peers and messages: a key right after a _ or a word in capitals is still refused, in the title, in where (clipped to 60) and as who sent a message', () => {
+  const [a3] = glued(A3_REVIEW)
+  assert.ok(joinedName(a3) && !looksLikeSecret(a3, { names: true }))
+  assert.equal(refusedAsSecret({ key: 'zzzzzz', title: a3, body: {} }), 'title')
+  const [p, w] = peers([{ ref: 'zzzzzz', name: a3 }, { ref: 'yyyyyy', name: 'sunkit-feedkey', cwd: `/w/${a3}` }])
+  assert.deepEqual([p.title, refusedAsSecret(p)], [a3, 'title'])
+  assert.deepEqual([w.title, w.body.where, refusedAsSecret(w)], ['sunkit-feedkey', a3, 'body.where'])
+  const caps = capsGlued(A3_REVIEW)
+  assert.ok(joinedName(caps) && !looksLikeSecret(caps, { names: true }) && refusedAsSecret({ key: 'zzzzzz', title: caps, body: {} }) === 'title')
+  assert.deepEqual(peers([{ ref: 'zzzzzz', name: caps }]).map((p) => [p.title, refusedAsSecret(p)]), [[caps, 'title']])
+  const tally = []
+  for (const [format, keys] of fakeKeys(400)) {
+    const n = [0, 0, 0, 0, 0, 0, 0, 0]
+    for (const k of keys) {
+      const [s, l] = glued(k)
+      if (refusedAsSecret({ key: 'zzzzzz', title: s, body: {} }) === 'title' && refusedAsSecret({ key: 'zzzzzz', title: l, body: {} }) === 'title') n[0]++
+      const [ps, pl, ws, wl] = peers([
+        { ref: 'zzzzzz', name: s }, { ref: 'yyyyyy', name: l },
+        { ref: 'xxxxxx', name: 'sunkit-feedkey', cwd: `/w/${s}` }, { ref: 'wwwwww', name: 'sunkit-feedkey', cwd: `/w/products/_worktrees/${l}` },
+      ])
+      if (refusedAsSecret(ps) === 'title' && ps.title === s) n[1]++
+      if (refusedAsSecret(pl) === 'title' && pl.title === l) n[2]++
+      // A directory's name is clipped to 60: after LONG_ that leaves 21 of the key.
+      if (refusedAsSecret(ws) === 'body.where' && ws.body.where === s.slice(0, 60)) n[3]++
+      if (refusedAsSecret(wl) === 'body.where' && wl.body.where === l.slice(0, 60)) n[4]++
+      const sent = { seq: 1, msg_id: 'msg_K', state: 'sent', sent_at: iso(60_000), from: { name: s, ref: 'zzzzzz' }, to: { name: l, ref: 'yyyyyy' } }
+      const [m] = messages(foldEvents(newState(), [sent]), {}, { now: NOW })
+      if (refusedAsSecret(m) && m.body.from.name === s) n[5]++
+      if (refusedAsSecret(m) && m.body.to.name === l) n[6]++
+      const c = capsGlued(k), [pc] = peers([{ ref: 'vvvvvv', name: c }])
+      if (refusedAsSecret({ key: 'zzzzzz', title: c, body: {} }) === 'title' && refusedAsSecret(pc) === 'title' && pc.title === c) n[7]++
+    }
+    tally.push(`${format}: ${n.join(' ')}`)
+  }
+  const all = Object.keys(FAKE_KEYS).map((f) => `${f}: 400 400 400 400 400 400 400 400`)
+  assert.deepEqual(tally, all, `of 400: refused as named (${SHORT}_k and LONG_k); refused with the name sent as it is: title ${SHORT}_k, title LONG_k, where ${SHORT}_k, where LONG_k (clipped to 60), from ${SHORT}_k, to LONG_k; deploy-FIXk refused as named and as sent`)
+})
+
+test('peers: what the desk refuses once a name is sent is all it would refuse reading it as a name ({ names: true }), and more only for a key right after a _ or a word in capitals', () => {
+  const names = [
+    LONG, 'hipimind_voice_contract_suite_rewrite', 'foldrender-desk-export-into-repo-2026-12-25', 'sk-review-117-feedkey',
+    'FD-Android-wearOS-icon-v3-redo-final', 'sk-review-117-context-collector-extension', 'frdm_context_collector_extension_notes',
+    'sunkit-feedkey', 'hm-403-rev', 'aws-sin-8c32g-261016', 'feishu-assistant', 'foldrender-kind-的-ASCII-图标', 'RK1828/RK3818/M50-固件外设问题',
+    '修复签屿登录页', 'fix the login page for the dashboard app', 'claude-opus-5-5', '0123abcd-0123-4567-89ab-0123456789ab',
+    `${LONG} hipimind_voice_contract_suite_rewrite`, `${LONG}/hipimind_voice_contract_suite_rewrite`,
+  ]
+  // The review's A3 case, glued each way (in the 20 keys a format here, none glued after a _ happens to pass for joined).
+  const gluedNames = new Set([...glued(A3_REVIEW), capsGlued(A3_REVIEW)])
+  names.push(...gluedNames)
+  for (const [, keys] of fakeKeys(20)) {
+    for (const k of keys) {
+      names.push(k, `${LONG} ${k}`, `${k}/${LONG}`, ...glued(k), capsGlued(k))
+      for (const g of [...glued(k), capsGlued(k)]) gluedNames.add(g)
+    }
+  }
+  let takenRedrawn = 0
+  const refusedHereOnly = []
+  for (const name of names) {
+    const [p] = peers([{ ref: 'zzzzzz', name }])
+    // The desk's \b sees no word boundary after a _ or a letter, so read as a name it takes some of these:
+    // they are refused here all the same, and nothing else is.
+    if (looksLikeSecret(name, { names: true })) assert.equal(refusedAsSecret(p), 'title', name)
+    else if (refusedAsSecret(p)) refusedHereOnly.push(name)
+    else assert.equal(refusedAsSecret(p), null, name)
+    // Only what the desk refuses as it is is redrawn, and only - and _ to ‑.
+    if (!looksLikeSecret(name)) assert.equal(p.title, name)
+    assert.ok(p.title.length === name.length && [...name].every((c, i) => p.title[i] === c || (p.title[i] === '\u2011' && (c === '-' || c === '_'))), name)
+    if (looksLikeSecret(name) && !refusedAsSecret(p)) takenRedrawn++
+  }
+  assert.equal(takenRedrawn, 5, 'taken only once redrawn: the five names joined from words (two of them LONG and another)')
+  assert.deepEqual(refusedHereOnly.filter((n) => !gluedNames.has(n)), [], 'refused here and not by the desk as a name: only a key right after a _ or a word in capitals')
+  assert.deepEqual(refusedHereOnly, [...glued(A3_REVIEW), capsGlued(A3_REVIEW)], 'read as names, the desk would take these three (A3- right after a _ or FIX)')
+  // The desk's joinedName, copied: the same answer on every piece of every name here.
+  for (const name of names) for (const part of name.split(/[\s/]+/)) assert.equal(joinedName(part), deskJoinedName(part), part)
 })
 
 test('messages: a delivered row read before its sent row still ends delivered', () => {
@@ -310,4 +503,83 @@ test('tick: a thing the desk refused is not sent again while it is unchanged (on
   // The refused thing changed: it is tried again.
   rg.sessions = [sess('aaaaaa', 'busy'), sess('badbad', 'idle')]
   assert.equal((await rg.at(240)).r.puts, 2)
+})
+
+test('tick: a desk that checks as the real one does takes the peer whose name looked like a secret, in one PUT', async () => {
+  const rg = await rig()
+  rg.answer = (b) => {
+    for (const it of b.items) {
+      const field = refusedAsSecret(it)
+      if (field) return [422, {}, { error: 'looks_like_secret', field, key: `mesh/${it.key}` }]
+    }
+    return [200, {}, { changed: b.items.length, removed: 0 }]
+  }
+  rg.sessions = [sess('aaaaaa', 'busy'), { ...sess('5mnx5y', 'idle'), name: LONG }]
+  const t = await rg.at(0)
+  assert.deepEqual([t.r.status, t.r.puts, t.r.dropped], [200, 1, []])
+  assert.deepEqual(rg.puts[0].items.map((i) => [i.key, i.title]), [['aaaaaa', 'aaaaaa'], ['5mnx5y', NB(LONG)]])
+  // A session named with a key (a fake one) is refused and left out; the rest still goes.
+  const [[, [glpat]]] = fakeKeys(1)
+  rg.sessions = [sess('aaaaaa', 'busy'), { ...sess('5mnx5y', 'idle'), name: LONG }, { ...sess('tok001', 'idle'), name: glpat }]
+  const u = await rg.at(60)
+  assert.deepEqual([u.r.status, u.r.dropped], [200, [{ key: 'tok001', error: 'looks_like_secret', field: 'title' }]])
+  assert.deepEqual(rg.puts.at(-1).items.map((i) => i.key), ['aaaaaa', '5mnx5y'])
+})
+
+test('tick: a change the desk refused goes at the first look after the wait, though nothing changed since', async () => {
+  const rg = await rig()
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(0)).why, 'first')
+  rg.answer = () => [403, {}, { error: 'only a feed token of this desk sends a feed' }]
+  rg.sessions = [sess('aaaaaa', 'idle')]
+  assert.equal((await rg.at(60)).wait_ms, 120_000)
+  // From here nothing changes. The desk still holds busy (what it took), so idle is still news.
+  rg.answer = () => [200, {}, { changed: 1, removed: 0 }]
+  assert.equal((await rg.at(120)).why, null)
+  assert.equal((await rg.at(179)).why, null)
+  assert.equal(rg.puts.length, 2)
+  assert.equal((await rg.at(180)).why, 'changed')
+  assert.equal(rg.puts.length, 3)
+  assert.equal(rg.puts.at(-1).items[0].state, 'idle')
+})
+
+test('tick: refusals in a row wait 2, 4, 8 … minutes, an hour at most; 5xx in a row 1, 2, 4 … minutes, ten at most', async () => {
+  for (const [status, minutes] of [[403, [2, 4, 8, 16, 32, 60, 60, 60]], [503, [1, 2, 4, 8, 10, 10, 10]]]) {
+    const rg = await rig()
+    rg.sessions = [sess('aaaaaa', 'busy')]
+    rg.answer = () => [status, {}, { error: 'no' }]
+    const waited = []
+    let s = 0
+    for (let i = 0; i < minutes.length; i++) {
+      // Each look is the first at or after the end of the last wait, so each one sends.
+      const t = await rg.at(s)
+      waited.push(t.wait_ms / 60_000)
+      s += t.wait_ms / 1000
+    }
+    assert.deepEqual(waited, minutes, `HTTP ${status}`)
+    assert.equal(rg.puts.length, minutes.length)
+  }
+})
+
+test('--desk-feed by hand (no --every): one PUT that tells the desk the beat, as the running pusher does', async () => {
+  const puts = []
+  const relay = await server((req, _b, res) => {
+    if (req.url === '/v1/sessions') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([sess('aaaaaa', 'busy')])); return }
+    res.writeHead(404).end('{}')
+  })
+  const desk = await server((_req, body, res) => {
+    puts.push(JSON.parse(body))
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ changed: 1, removed: 0 }))
+  })
+  const dir = files()
+  const { stdout } = await promisify(execFile)(process.execPath, [fileURLToPath(new URL('./observe.mjs', import.meta.url)), '--desk-feed'], {
+    env: { PATH: process.env.PATH, MESH_HOME: dir, MESH_RELAY: relay.url, MESH_TOKEN_FILE: path.join(dir, 'mesh'), FOLDRENDER_DESK_TOKEN_FILE: path.join(dir, 'desk'), FOLDRENDER_API: desk.url },
+    timeout: 30_000,
+  })
+  assert.equal(puts.length, 1)
+  assert.equal(puts[0].every_s, BEAT_S)
+  assert.deepEqual(puts[0].items.map((i) => i.key), ['aaaaaa'])
+  const lines = stdout.trim().split('\n')
+  assert.equal(lines.length, 1)
+  assert.equal(JSON.parse(lines[0]).desk, 200)
 })
