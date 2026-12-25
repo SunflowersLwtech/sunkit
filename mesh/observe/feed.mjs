@@ -47,7 +47,8 @@ const clip = (s, n) => (s == null ? undefined : String(s).slice(0, n))
 // which no run of key characters takes in. The rest of the name is sent as it is, so a key in it
 // is still refused: a random run not joined from words, and a known prefix (the desk refuses one
 // whatever follows it, so nothing in a name that has one is redrawn: sk-review-117 stays out;
-// one right after a _ or a word in capitals counts too, which the desk alone would not see: hasPrefix).
+// one right after a _ or a word in capitals counts too, which the desk alone would not see: hasPrefix),
+// and a name of 64, which may be a longer one cut inside a key (CUT).
 // A name the desk refuses is left out until it changes (gate.mjs).
 // The desk's prefixes, as it writes them (desk.js 165-181 at 4a1695ea):
 const SECRET_RES = [
@@ -83,14 +84,21 @@ const namePart = (part) => part.length >= 32 && !COMMON_ID.test(part) && joinedN
 // desk's prefixes start at a word boundary (\b), and there is none after a _: in deploy-fix_A3-…
 // it does not see a 1Password key's A3-, and the run around it can pass for one joined from words.
 // One that starts with a capital (A3-, AKIA, ASIA, AIza, SG.) is looked for anywhere: a key can
-// follow a word in capitals with nothing between (deploy-FIXA3-…). A lowercase one can't be (desk- holds sk-).
-const ANYWHERE = SECRET_RES.filter((re) => /^\\b[A-Z]/.test(re.source)).map((re) => new RegExp(re.source.slice(2)))
+// follow a word in capitals with nothing between (deploy-FIXA3-…). So is tk_, which wants 20
+// capitals or digits after it, as no name has: a key can follow a word in lower case as well
+// (deploy-fixtk_…). Another lowercase one can't be (desk- holds sk-).
+const ANYWHERE = SECRET_RES.filter((re) => /^\\b(?:[A-Z]|tk_)/.test(re.source)).map((re) => new RegExp(re.source.slice(2)))
 const hasPrefix = (t) => ANYWHERE.some((re) => re.test(t)) || [0, ...[...t.matchAll(/[-_]/g)].map((m) => m.index + 1)].some((i) => SECRET_RES.some((re) => re.test(t.slice(i))))
+// The plugin cuts a session's name at 64 (sanitizeName, packages/peer-agent/src/session-identity.ts),
+// and the cut can leave a key too short for its prefix (glpat- wants 8 after it, A3- two groups),
+// with what is left of it passing for a word. A name that long is not redrawn at all: were only the
+// run at its end left, drawing a whole one before it could still get the desk to take the rest.
+const CUT = 64
 
-/** `s` with the - and _ of each such part drawn as ‑; as it is when a key's prefix is in it. */
+/** `s` with the - and _ of each such part drawn as ‑; as it is when a key's prefix is in it, or it is CUT long. */
 export function asName(s) {
   const t = String(s ?? '')
-  if (hasPrefix(t)) return t
+  if (t.length === CUT || hasPrefix(t)) return t
   return t.replace(KEY_RUN, (run) => run.split('/').map((part) => (namePart(part) ? part.replace(/[-_]/g, '\u2011') : part)).join('/'))
 }
 
