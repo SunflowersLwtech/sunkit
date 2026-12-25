@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { foldEvents, joinedName, messages, newState, peers, prune, MESSAGES_KEPT } from './feed.mjs'
-import { send, snapshot, tick } from './observe.mjs'
+import { send, snapshot, tick, config } from './observe.mjs'
 import { BEAT_S, newGate } from './gate.mjs'
 import { joinedName as deskJoinedName, looksLikeSecret, refusedAsSecret } from './desk-rule.mjs'
 
@@ -73,6 +73,53 @@ test('peers: a name joined from words that the desk would refuse as a secret is 
   assert.deepEqual(out.slice(2).map((p) => p.title), plain.map((s) => s.name))
   assert.deepEqual(out.slice(2).map((p) => p.body.where), ['sunkit', 'foldrender', 'obsun', 'feishu-cc', undefined])
   assert.equal(out[2].body.model, 'claude-opus-5-5')
+
+})
+
+test('peers: extras off by default — no status/agent/repo in the body (an old desk refuses them)', () => {
+  const out = peers([{ ref: 'aaaaaa', name: 'hm', device: 'sunfl', status: 'busy', agent: 'claude', repo: 'sunkit' }], NAMES)
+  assert.ok(!('status' in out[0].body) && !('agent' in out[0].body) && !('repo' in out[0].body))
+})
+
+test('peers: extras on adds the relay\'s own status, agent and repo; state stays the desk\'s word', () => {
+  const out = peers([
+    { ref: 'aaaaaa', name: 'hm', device: 'sunfl', status: 'reconnecting', mode: 'push', agent: 'claude', repo: 'sunkit', cwd: '/x/other' },
+    { ref: 'bbbbbb', name: 'dv', device: 'mone', status: 'weird', agent: 'x'.repeat(30), repo: 'r'.repeat(70) },
+    { ref: 'cccccc', name: 'x', device: 'm2', status: 'idle' },
+  ], NAMES, { extras: true })
+  assert.equal(out[0].state, 'away')
+  assert.equal(out[0].body.status, 'reconnecting')
+  assert.equal(out[0].body.agent, 'claude')
+  assert.equal(out[0].body.repo, 'sunkit')
+  assert.equal(out[0].body.where, 'sunkit')
+  // A status the relay does not say is left out; agent and repo are clipped to the desk's caps.
+  assert.ok(!('status' in out[1].body))
+  assert.equal(out[1].body.agent.length, 24)
+  assert.equal(out[1].body.repo.length, 60)
+  assert.ok(!('agent' in out[2].body) && !('repo' in out[2].body))
+  assert.equal(out[2].body.status, 'idle')
+})
+
+test('config: MESH_DESK_EXTRAS=1 turns the extras on; unset keeps them off', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-observe-cfg-'))
+  assert.equal(config({ MESH_HOME: dir }).extras, false)
+  assert.equal(config({ MESH_HOME: dir, MESH_DESK_EXTRAS: '1' }).extras, true)
+  assert.equal(config({ MESH_HOME: dir, MESH_DESK_EXTRAS: 'true' }).extras, true)
+  assert.equal(config({ MESH_HOME: dir, MESH_DESK_EXTRAS: '0' }).extras, false)
+})
+
+test('snapshot: cfg.extras carries the peer extras through to the items', async () => {
+  const relay = await server((req, _b, res) => {
+    if (req.url === '/v1/sessions') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([{ ref: 'aaaaaa', name: 'a', status: 'busy', device: 'sunfl', agent: 'pi', repo: 'sunkit' }])); return }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ events: [], seq: 0 }))
+  })
+  const dir = files()
+  const cfg = { relay: relay.url, meshToken: () => fs.readFileSync(path.join(dir, 'mesh'), 'utf8'), names: NAMES, source: 'mesh', extras: true }
+  const s = await snapshot(cfg, newState())
+  assert.equal(s.items[0].body.status, 'busy')
+  assert.equal(s.items[0].body.agent, 'pi')
+  assert.equal(s.items[0].body.repo, 'sunkit')
+  await relay.close()
 })
 
 const ev = (seq, msg, state, extra = {}) => ({

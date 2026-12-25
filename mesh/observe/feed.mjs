@@ -17,6 +17,8 @@ export const MESSAGES_MAX_AGE_MS = 24 * 3600_000
 export const PEERS_KEPT = 100
 
 const PEER_STATE = { busy: 'busy', idle: 'idle', reconnecting: 'away', unknown: 'unknown' }
+/** The relay's own status words a desk peer may carry as body.status (foldrender wave-1 MESH). */
+const PEER_STATUS = new Set(['busy', 'idle', 'reconnecting'])
 
 /** The desk's name for a device or a herdr machine; a name not in `names` is kept as it is. */
 export function machineName(names, ...candidates) {
@@ -102,8 +104,15 @@ const shown = (s, n) => {
 }
 const drop = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''))
 
-/** The relay's sessions as `peer` things, keyed by their ref. */
-export function peers(sessions, names = {}) {
+/**
+ * The relay's sessions as `peer` things, keyed by their ref.
+ * `extras` (default false) adds the optional body fields the desk's Mesh redo draws:
+ * status (the relay's own word: busy|idle|reconnecting), agent and repo, all from
+ * GET /v1/sessions (SessionView). Off by default: a desk that has not integrated the
+ * new keys refuses a body with them (400), so the pusher keeps the old shape until
+ * MESH_DESK_EXTRAS=1 says the desk takes them. Old desks ignore nothing — they refuse.
+ */
+export function peers(sessions, names = {}, { extras = false } = {}) {
   const out = []
   const seen = new Set()
   for (const s of sessions) {
@@ -122,6 +131,11 @@ export function peers(sessions, names = {}) {
         model: shown(s.model, 60),
         mode: s.mode === 'pull' ? 'pull' : 'push',
         where: shown(s.repo || baseName(s.cwd), 60),
+        ...(extras ? {
+          status: PEER_STATUS.has(s.status) ? s.status : undefined,
+          agent: shown(s.agent, 24),
+          repo: shown(s.repo, 60),
+        } : {}),
       }),
     })
     if (out.length >= PEERS_KEPT) break
@@ -179,7 +193,13 @@ function party(p, names) {
   })
 }
 
-/** The newest messages of the fold as `message` things, keyed by their id. */
+/**
+ * The newest messages of the fold as `message` things, keyed by their id.
+ * No from_token: the relay's DeliveryEventView (mesh/packages/relay/src/messages/store.ts)
+ * does not carry it — the message table has a from_token column, but the delivery log
+ * view deliberately leaves tokens out. If a future relay adds it to the view, foldEvents
+ * can keep it and this can send it as body.from_token (the desk draws the pinned badge).
+ */
 export function messages(state, names = {}, { now = Date.now() } = {}) {
   return [...state.byId.values()]
     .filter((m) => m.sent_at && now - Date.parse(m.sent_at) <= MESSAGES_MAX_AGE_MS)
