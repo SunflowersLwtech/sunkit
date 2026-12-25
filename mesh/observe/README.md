@@ -28,9 +28,13 @@ snapshot with no news writes nothing on the desk.
 
 The desk refuses a thing with anything in it that looks like a secret, and a long name can: a
 session named `fluentdojo-context-collector-extension` is a run of 38 key characters that looks
-random to it. A name it would refuse that way (such a run, or a key's prefix such as `sk-`) is
-sent with its `-` and `_` drawn as `‑` (U+2011, a hyphen that does not break a line), which looks
-the same and is no part of a run; every other name is sent as it is (`keyish` in `feed.mjs`).
+random to it. The desk itself lets such a name through when asked to read it as a name (a run
+joined from words at `-` and `_`, its `joinedName`), and a key hardly ever splits that way; so in
+a part it refuses only for that, the `-` and `_` are drawn as `‑` (U+2011, a hyphen that does not
+break a line), which looks the same and is no part of a run (`asName` in `feed.mjs`). Nothing else
+is changed, so a key in a name is still refused and the thing left out: a random run that is not
+joined from words, and any name with a key's prefix in it (`sk-`, `glpat-`, `xoxb-`, `A3-` …),
+which the desk refuses whatever follows. A session named `sk-review-117` is not shown, as before.
 
 The desk's names for machines are `MESH_DESK_MACHINES`, a JSON file of `{"<device or herdr
 machine>": "<the desk's name>"}`; `desk-machines.json` is the mapping the N150 pusher runs with.

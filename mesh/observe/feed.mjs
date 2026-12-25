@@ -37,19 +37,35 @@ const clip = (s, n) => (s == null ? undefined : String(s).slice(0, n))
 
 // The desk refuses a thing with anything in it that looks like a secret (looksLikeSecret in
 // FoldRender's desk.js), and a session's name can: fluentdojo-context-collector-extension is a
-// run of 38 key characters that looks random to it, so that peer never showed. A name it would
-// refuse that way has its - and _ shown as ‑ (U+2011, a hyphen that does not break a line, the
-// same to the eye), which no run of key characters takes in; any other name is sent as it is.
-// One it still refuses (a run with no - or _ in it) is left out until it changes (gate.mjs).
-// The desk's key prefixes that a - or _ ends, as it writes them:
-const KEY_PREFIXES = [
+// run of 38 key characters that looks random to it, so that peer never showed. The desk tells
+// such a name from a key itself: asked with { names: true } it lets a part joined from words at
+// - and _ through (joinedName), which a key hardly ever is. So a name is sent as the desk would
+// take it then: in each part it refuses only for looking random while being joined from words,
+// the - and _ are drawn as ‑ (U+2011, a hyphen that does not break a line, the same to the eye),
+// which no run of key characters takes in. The rest of the name is sent as it is, so a key in it
+// is still refused: a random run not joined from words, and a known prefix (the desk refuses one
+// whatever follows it, so nothing in a name that has one is redrawn: sk-review-117 stays out).
+// A name the desk refuses is left out until it changes (gate.mjs).
+// The desk's prefixes, as it writes them (desk.js 165-181 at 4a1695ea):
+const SECRET_RES = [
   /\bsk-[A-Za-z0-9_-]{8,}/, /\bghp_[A-Za-z0-9]{8,}/, /\bgithub_pat_/, /\bgh[ousr]_[A-Za-z0-9]{8,}/, /\bfrat_[A-Za-z0-9]/, /\bfrdk_[A-Za-z0-9]/,
-  /\bxox[abprs]-/, /\btk_[0-9A-Z]{20,}/, /\bglpat-[A-Za-z0-9_-]{8,}/, /\bsk_live_[A-Za-z0-9]/, /\bhf_[A-Za-z0-9]{8,}/, /\bnpm_[A-Za-z0-9]{8,}/,
-  /\bfrdm_[A-Za-z0-9_-]{8,}/, /\bA3-[0-9A-Z]{6}-[0-9A-Z]{5,6}-/,
+  /\bAKIA[0-9A-Z]{12,}/, /\bASIA[0-9A-Z]{12,}/, /\bxox[abprs]-/, /-----BEGIN [A-Z ]*KEY/,
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
+  /[?&]k=[A-Za-z0-9_-]{6,}/, /\btk_[0-9A-Z]{20,}/,
+  /\bglpat-[A-Za-z0-9_-]{8,}/, /\bAIza[A-Za-z0-9_-]{8,}/, /\bsk_live_[A-Za-z0-9]/, /\bhf_[A-Za-z0-9]{8,}/, /\bnpm_[A-Za-z0-9]{8,}/, /\bSG\.[A-Za-z0-9_-]{8,}/, /\bfrdm_[A-Za-z0-9_-]{8,}/,
+  /\bA3-[0-9A-Z]{6}-[0-9A-Z]{5,6}-/,
 ]
 const KEY_RUN = /[A-Za-z0-9+/_=-]{32,}/g
 // What the desk lets through however random it looks: a commit sha, a UUID, a Feishu open id.
 const COMMON_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|o[cum]_[0-9a-f]{32})$/i
+// A long name joined from words, as the desk writes it (desk.js 196-200 at 4a1695ea): three
+// pieces or more between - and _, each a word, a number or a short tag, two of them words of three
+// letters or more, and not all of one length.
+const NAME_PIECE = /^(?:[a-z]+|[A-Z]+|[A-Z]?[a-z]+(?:[A-Z][a-z]+)*|[0-9]{1,16}|(?=.{1,12}$)(?:[a-z]+|[A-Z]+)?[0-9]+(?:[a-z]+|[A-Z]+)?)$/
+export function joinedName(part) {
+  const pieces = part.split(/[-_]/).filter(Boolean)
+  return pieces.length >= 3 && new Set(pieces.map((p) => p.length)).size > 1 && pieces.every((p) => NAME_PIECE.test(p)) && pieces.filter((p) => /^[A-Za-z]{3,}$/.test(p)).length >= 2
+}
 function entropy(s) {
   const n = new Map()
   for (const c of s) n.set(c, (n.get(c) || 0) + 1)
@@ -57,21 +73,20 @@ function entropy(s) {
   for (const v of n.values()) h -= (v / s.length) * Math.log2(v / s.length)
   return h
 }
+/** A part the desk refuses as random-looking (its randomPart) and lets through as a name. */
+const namePart = (part) => part.length >= 32 && !COMMON_ID.test(part) && joinedName(part) && entropy(part) > 3.5
 
-/** Whether the desk would take `s` for a secret in a way a - or _ in it makes. */
-export function keyish(s) {
+/** `s` with the - and _ of each such part drawn as ‑; as it is when a key's prefix is in it. */
+export function asName(s) {
   const t = String(s ?? '')
-  if (KEY_PREFIXES.some((re) => re.test(t))) return true
-  for (const [run] of t.matchAll(KEY_RUN)) {
-    for (const part of run.split('/')) if (part.length >= 32 && !COMMON_ID.test(part) && entropy(part) > 3.5) return true
-  }
-  return false
+  if (SECRET_RES.some((re) => re.test(t))) return t
+  return t.replace(KEY_RUN, (run) => run.split('/').map((part) => (namePart(part) ? part.replace(/[-_]/g, '\u2011') : part)).join('/'))
 }
 
-/** A name as sent: clipped, and with its - and _ drawn as ‑ when the desk would refuse it. */
+/** A name as sent: clipped, then drawn as the desk takes a name (asName). */
 const shown = (s, n) => {
   const t = clip(s, n)
-  return t && keyish(t) ? t.replace(/[-_]/g, '\u2011') : t
+  return t && asName(t)
 }
 const drop = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''))
 
