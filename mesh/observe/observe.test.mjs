@@ -280,7 +280,13 @@ test('tick: a thing the desk refused is not sent again while it is unchanged (on
   assert.equal(t3.why, 'changed')
   assert.equal(t3.r.puts, 1)
   assert.deepEqual(rg.puts.at(-1).items.map((i) => i.key), ['aaaaaa'])
+  // A send without it does not forget it: no news is still none, and the next news is one PUT again.
+  assert.equal((await rg.at(150)).why, null)
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('badbad', 'busy')]
+  assert.equal((await rg.at(180)).r.puts, 1)
+  assert.equal((await rg.at(210)).why, null)
+  assert.equal(rg.puts.length, 4)
   // The refused thing changed: it is tried again.
-  rg.sessions = [sess('aaaaaa', 'idle'), sess('badbad', 'idle')]
-  assert.equal((await rg.at(180)).r.puts, 2)
+  rg.sessions = [sess('aaaaaa', 'busy'), sess('badbad', 'idle')]
+  assert.equal((await rg.at(240)).r.puts, 2)
 })

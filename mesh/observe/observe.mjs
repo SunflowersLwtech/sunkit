@@ -134,8 +134,11 @@ export async function tick(cfg, state, gate, { beat = BEAT_S, now = Date.now() }
     r = { status: 0, error: String(err?.message ?? err).slice(0, 200), dropped: [], puts: 1 }
   }
   noteRefused(gate, items, r.dropped)
-  // What the desk now holds is the snapshot without what it refused: the next look compares with that.
-  const wait = settle(gate, digest(withoutRefused(gate, items), beat), now, r)
+  // What the desk now holds is the snapshot without what it refused: the next look compares with
+  // that. (Not withoutRefused(gate, items): it forgets what is not in the list it is given, and
+  // items has the earlier refusals taken out already.)
+  const refused = new Set(r.dropped.map((d) => d.key))
+  const wait = settle(gate, digest(items.filter((it) => !refused.has(it.key)), beat), now, r)
   return { why, snap, r, wait_ms: wait || undefined }
 }
 
