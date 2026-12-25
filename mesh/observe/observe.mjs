@@ -26,6 +26,9 @@
 //   FOLDRENDER_DESK               default desk (the token's own desk)
 //   MESH_DESK_SOURCE              default mesh (the feed's name on the desk)
 //   MESH_DESK_MACHINES            a JSON file {"<device or herdr machine>": "<the desk's name>"}
+//   MESH_DESK_EXTRAS              0 to keep the old peer shape (a desk before the Mesh redo
+//                                 refuses the new keys); on by default — foldrender.dev takes
+//                                 status/agent/repo since the Desk evolution (#875)
 // Tokens are read from files and sent in request headers only: never on a command line, never
 // printed. Each run prints one JSON line a send (counts, statuses), nothing else.
 import fs from 'node:fs'
@@ -54,6 +57,7 @@ export function config(env = process.env) {
     api: String(env.FOLDRENDER_API ?? 'https://foldrender.dev/artifacts/api').replace(/\/$/, ''),
     desk: env.FOLDRENDER_DESK ?? 'desk',
     source: env.MESH_DESK_SOURCE ?? 'mesh',
+    extras: !(env.MESH_DESK_EXTRAS === '0' || env.MESH_DESK_EXTRAS === 'false'),
     names,
   }
 }
@@ -85,7 +89,7 @@ export async function snapshot(cfg, state, now = Date.now()) {
   // messages are what was read before, and the next send reads on from there.
   const [sessions, events] = await Promise.all([relayGet(cfg, '/v1/sessions'), readEvents(cfg, state).catch((err) => ({ error: String(err?.message ?? err) }))])
   prune(state, now)
-  const p = peers(sessions, cfg.names)
+  const p = peers(sessions, cfg.names, { extras: Boolean(cfg.extras) })
   const m = messages(state, cfg.names, { now })
   return { items: [...p, ...m], peers: p.length, messages: m.length, events: typeof events === 'number' ? events : undefined, events_error: events?.error }
 }
