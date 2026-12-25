@@ -4,14 +4,17 @@
 //
 //   node mesh/observe/observe.mjs                          # what would be sent, as JSON; nothing sent
 //   node mesh/observe/observe.mjs --desk-feed              # send it to the desk once
-//   node mesh/observe/observe.mjs --desk-feed --every 60   # and again every 60 s, until stopped
+//   node mesh/observe/observe.mjs --desk-feed --every 60   # look every 60 s; send what changed, until stopped
+//   node mesh/observe/observe.mjs --desk-feed --every 60 --beat 600   # with no news, send once in 600 s
 //
 // Reads the relay with GETs only: /v1/sessions (who is on) and /v1/events (the delivery log, from
 // where the last read stopped). Nothing is written to the mesh. Sends the desk one feed snapshot
 // (PUT <api>/desk/<desk>/feed/<source>, a desk feed token): a `peer` for each session and a
 // `message` for each of the latest messages, with the latency the relay logged. A snapshot
 // replaces the last one; one is sent only when the relay answered, so a relay that is down never
-// empties the page.
+// empties the page. With --every it is sent when it differs from the last one the desk took, and
+// with no news once a beat (--beat, default 600 s, which is also the every_s the desk is told: it
+// calls a feed stale after three of them); a refusal waits before the next try (gate.mjs).
 //
 // Environment:
 //   MESH_HOME                     where config.json and the token are (default ~/.claude-mesh);
@@ -27,6 +30,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { foldEvents, messages, newState, peers, prune } from './feed.mjs'
+import { BEAT_S, digest, due, newGate, noteRefused, settle, withoutRefused } from './gate.mjs'
 
 const TIMEOUT_MS = 15_000
 const EVENT_PAGE = 500
@@ -86,12 +90,14 @@ export async function snapshot(cfg, state, now = Date.now()) {
 
 /**
  * Sends a snapshot to the desk. A thing the desk refuses (400/422 naming its key: a name that
- * looks like a secret, say) is left out and the rest sent again, three times at most.
+ * looks like a secret, say) is left out and the rest sent again, three times at most. `puts` is
+ * how many PUTs it took; `retryAfterS` is a 429's Retry-After.
  */
 export async function send(cfg, items, every) {
   let left = items
   const dropped = []
   for (let i = 0; i < 4; i++) {
+    const puts = i + 1
     const r = await fetch(`${cfg.api}/desk/${encodeURIComponent(cfg.desk)}/feed/${encodeURIComponent(cfg.source)}`, {
       method: 'PUT',
       headers: { authorization: `Bearer ${cfg.deskToken()}`, 'content-type': 'application/json', 'foldrender-api': '2', 'user-agent': 'mesh-observe' },
@@ -99,18 +105,42 @@ export async function send(cfg, items, every) {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     const out = await r.json().catch(() => null)
+    const retryAfterS = Number(r.headers.get('retry-after')) || undefined
     const prefix = `${cfg.source}/`
     const bad = (r.status === 400 || r.status === 422) && out?.key ? String(out.key).startsWith(prefix) ? String(out.key).slice(prefix.length) : String(out.key) : null
-    if (!bad) return { status: r.status, changed: out?.changed, removed: out?.removed, error: r.ok ? undefined : out?.error, dropped }
+    if (!bad) return { status: r.status, changed: out?.changed, removed: out?.removed, error: r.ok ? undefined : out?.error, dropped, puts, retryAfterS }
     dropped.push({ key: bad, error: out.error, field: out.field })
     left = left.filter((it) => it.key !== bad)
     // Everything was refused: an empty replace would wipe the page and read as success.
-    if (i === 3 || left.length === 0) return { status: r.status, error: out?.error ?? 'every thing was refused', dropped }
+    if (i === 3 || left.length === 0) return { status: r.status, error: out?.error ?? 'every thing was refused', dropped, puts }
   }
-  return { status: 0, dropped }
+  return { status: 0, dropped, puts: 4 }
+}
+
+/**
+ * One look at the relay with --every: the snapshot goes to the desk only when the gate says so
+ * (it changed, a beat is due, and no refusal is being waited out). Returns what it did: {why}
+ * null when nothing was sent, else the send's answer, and `wait_ms` after a refusal.
+ */
+export async function tick(cfg, state, gate, { beat = BEAT_S, now = Date.now() } = {}) {
+  const snap = await snapshot(cfg, state, now)
+  const items = withoutRefused(gate, snap.items)
+  const why = due(gate, digest(items, beat), now, beat * 1000)
+  if (!why) return { why: null, snap }
+  let r
+  try {
+    r = await send(cfg, items, beat)
+  } catch (err) {
+    r = { status: 0, error: String(err?.message ?? err).slice(0, 200), dropped: [], puts: 1 }
+  }
+  noteRefused(gate, items, r.dropped)
+  // What the desk now holds is the snapshot without what it refused: the next look compares with that.
+  const wait = settle(gate, digest(withoutRefused(gate, items), beat), now, r)
+  return { why, snap, r, wait_ms: wait || undefined }
 }
 
 async function once(cfg, state, every) {
+  // One send whatever changed (no --every): what a person runs by hand to see it arrive.
   const at = new Date().toISOString()
   let snap
   try {
@@ -122,11 +152,26 @@ async function once(cfg, state, every) {
   try {
     const r = await send(cfg, snap.items, every)
     console.log(JSON.stringify({ at, peers: snap.peers, messages: snap.messages, events: snap.events, events_error: snap.events_error, desk: r.status, changed: r.changed, removed: r.removed, error: r.error, dropped: r.dropped.length ? r.dropped : undefined }))
-    return r.status === 200
+    return r.status >= 200 && r.status < 300
   } catch (err) {
     console.log(JSON.stringify({ at, peers: snap.peers, messages: snap.messages, desk: 'failed', error: String(err?.message ?? err).slice(0, 200) }))
     return false
   }
+}
+
+async function look(cfg, state, gate, beat) {
+  const at = new Date().toISOString()
+  let t
+  try {
+    t = await tick(cfg, state, gate, { beat })
+  } catch (err) {
+    console.log(JSON.stringify({ at, relay: 'failed', error: String(err?.message ?? err).slice(0, 200), sent: false }))
+    return
+  }
+  // A look that sends nothing prints nothing: one line a send (and its PUTs) is what is counted.
+  if (!t.why) return
+  const { snap, r } = t
+  console.log(JSON.stringify({ at, why: t.why, peers: snap.peers, messages: snap.messages, events: snap.events, events_error: snap.events_error, desk: r.status || 'failed', puts: r.puts, changed: r.changed, removed: r.removed, error: r.error, dropped: r.dropped.length ? r.dropped : undefined, wait_s: t.wait_ms ? Math.round(t.wait_ms / 1000) : undefined }))
 }
 
 async function main(argv) {
@@ -146,11 +191,15 @@ async function main(argv) {
     process.exitCode = (await once(cfg, state, 60)) ? 0 : 1
     return
   }
+  const b = argv.indexOf('--beat')
+  const beat = b >= 0 ? Number(argv[b + 1]) : Math.max(BEAT_S, every)
+  if (!(Number.isInteger(beat) && beat >= every && beat <= 3600)) throw new Error('--beat is --every to 3600 seconds')
+  const gate = newGate()
   let stop = false
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop = true })
   while (!stop) {
     const t = Date.now()
-    await once(cfg, state, every)
+    await look(cfg, state, gate, beat)
     // Sleep in short steps so a stop is quick.
     while (!stop && Date.now() - t < every * 1000) await new Promise((r) => setTimeout(r, 500))
   }
