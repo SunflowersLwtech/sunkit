@@ -330,6 +330,10 @@ const GLUED_KEYS = {
   'Hugging Face hf_': [(r) => `hf_${r(ALNUM, 34)}`],
   'Slack xoxb-': [(r) => `xoxb-${r('0123456789', 12)}-${r('0123456789', 13)}-${r(ALNUM, 24)}`, ['xoxb', '123456789012', '1234567890123', W('Qwerty', 'Asdfgh', 'Zxcvbn', 'Poiuyt')].join('-')],
   'Anthropic sk-ant-api03-': [(r) => `sk-ant-api03-${r(B64URL, 93)}-${r(B64URL, 6)}AA`, `sk-ant-api03-${['Qwerty', 'asdfgh', 'ZXCVBN', 'poiuyt', 'LKJHGF', 'mnbvc'].join('-')}`],
+  // Its other kinds behind the same sk-ant-: an OAuth token (oat01-) and an Admin API key (admin01-).
+  // The prefix is what is looked for; the body is made as the API key's is.
+  'Anthropic sk-ant-oat01-': [(r) => `sk-ant-oat01-${r(B64URL, 93)}-${r(B64URL, 6)}AA`, `sk-ant-oat01-${['Qwerty', 'asdfgh', 'ZXCVBN', 'poiuyt', 'LKJHGF', 'mnbvc'].join('-')}`],
+  'Anthropic sk-ant-admin01-': [(r) => `sk-ant-admin01-${r(B64URL, 93)}-${r(B64URL, 6)}AA`, `sk-ant-admin01-${['Qwerty', 'asdfgh', 'ZXCVBN', 'poiuyt', 'LKJHG'].join('-')}`],
 }
 const gluedKeys = (n) => {
   const r = stream(64)
@@ -786,6 +790,30 @@ test('tick: a name the desk refuses goes with every message it is in, in one PUT
     assert.equal((await rg.at(60)).why, null, what)
     assert.equal(rg.puts.length, 2, what)
   }
+})
+
+test('tick: what goes with a refused name is what has that very name, not a name that holds it (task-review-117, desk-review-117 and ask-review-117x hold sk-review-117): those are taken, in the same send', async () => {
+  const rg = await rig()
+  rg.answer = realDesk
+  const alpha = { name: 'alpha', ref: 'aaaaaa' }
+  const odd = { name: 'sk-review-117', ref: 'rrrrrr' }
+  // After it in the list, as the things a name goes with are: each holds it, and the desk takes each.
+  const holders = [['task-review-117', 'tttttt'], ['desk-review-117', 'dddddd'], ['ask-review-117x', 'xxxxxx']].map(([name, ref]) => ({ name, ref }))
+  rg.sessions = [{ ...sess('aaaaaa', 'idle'), name: alpha.name }, { ...sess('rrrrrr', 'busy'), name: odd.name }, ...holders.map((h) => ({ ...sess(h.ref, 'busy'), name: h.name }))]
+  // Two messages from it; one from each holder to alpha; one from a holder to it (that one has the name itself).
+  rg.events = [...said(2, odd, alpha, rg.t0, 'r'), ...holders.flatMap((h) => said(1, h, alpha, rg.t0, h.ref)), ...said(1, holders[0], odd, rg.t0 - 600_000, 'to')].map((e, i) => ({ ...e, seq: i + 1 }))
+  const t = await rg.at(0)
+  assert.deepEqual([t.why, t.r.status, t.r.puts, t.wait_ms], ['first', 200, 2, undefined])
+  const sent = rg.puts[0].items, took = rg.puts.at(-1).items
+  for (const h of holders) assert.equal(refusedAsSecret({ key: h.ref, title: h.name, body: {} }), null, h.name)
+  // Left out: the desk's one, then what has sk-review-117 itself, nothing more.
+  assert.deepEqual(t.r.dropped.map((d) => [d.key, d.like ?? d.error]), [['rrrrrr', 'looks_like_secret'], ['r_000', 'rrrrrr'], ['r_001', 'rrrrrr'], ['to_000', 'rrrrrr']])
+  assert.deepEqual(t.r.dropped.map((d) => d.key).sort(), sent.filter((it) => hasName(it, odd.name)).map((it) => it.key).sort())
+  // Taken: alpha, each holder's peer and its message to alpha.
+  assert.deepEqual(took.map((it) => it.key).sort(), ['aaaaaa', 'dddddd', 'dddddd_000', 'tttttt', 'tttttt_000', 'xxxxxx', 'xxxxxx_000'])
+  assert.equal(took.filter((it) => !refusedAsSecret(it)).length, took.length)
+  assert.equal((await rg.at(60)).why, null)
+  assert.equal(rg.puts.length, 2)
 })
 
 test('tick: four names refused as secrets in one send do not stop the page: the rest goes at the next look, not after a wait', async () => {
