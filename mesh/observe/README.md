@@ -37,8 +37,13 @@ joined from words, and any name with a key's prefix in it (`sk-`, `glpat-`, `xox
 which the desk refuses whatever follows. A session named `sk-review-117` is not shown, as before.
 A prefix is looked for from the start of the name and right after each `-` and `_` (the desk's
 own check wants a word boundary, and there is none after a `_`: `deploy-fix_A3-…`), and one that
-starts with a capital (`A3-`, `AKIA` …) anywhere (`deploy-FIXA3-…`); in a field that is clipped
-(`where` to 60), in the whole name before the clip, as a clipped key can be too short to match.
+starts with a capital (`A3-`, `AKIA` …) anywhere (`deploy-FIXA3-…`), and `tk_` anywhere too (it
+wants 20 capitals or digits after it, which no name has: `deploy-fixtk_…`); in a field that is
+clipped (`where` to 60), in the whole name before the clip, as a clipped key can be too short to
+match. A name exactly 64 long is not redrawn at all: the plugin cuts a session's name at 64, and a
+key the cut goes through can be left too short for its prefix, passing for a word. Such a session
+is not shown when the desk refuses its name as it is (of 6,702 real names made session names, 128
+are cut there, and 14 of those were shown only once drawn).
 
 The desk's names for machines are `MESH_DESK_MACHINES`, a JSON file of `{"<device or herdr
 machine>": "<the desk's name>"}`; `desk-machines.json` is the mapping the N150 pusher runs with.

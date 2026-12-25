@@ -205,7 +205,74 @@ test('peers and messages: a key right after a _ or a word in capitals is still r
   assert.deepEqual(tally, all, `of 400: refused as named (${SHORT}_k and LONG_k); refused with the name sent as it is: title ${SHORT}_k, title LONG_k, where ${SHORT}_k, where LONG_k (clipped to 60), from ${SHORT}_k, to LONG_k; deploy-FIXk refused as named and as sent`)
 })
 
-test('peers: what the desk refuses once a name is sent is all it would refuse reading it as a name ({ names: true }), and more only for a key right after a _ or a word in capitals', () => {
+// tk_ wants 20 capitals or digits after it, so it is looked for anywhere in a name, as the capital
+// prefixes are: a key glued to a word in lower case is hidden from the desk's \btk_. One whose 26 are
+// all letters splits into pieces that read as words, and would pass for a name joined from words.
+const TK_LETTERS = (() => { const r = stream(26); return Array.from({ length: 400 }, () => `tk_${r('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 26)}`) })()
+
+// The plugin cuts a session's name at 64 (sanitizeName): a key the cut goes through can be left too
+// short for its prefix, and what is left of it pass for a word. Such a name is sent as it is.
+// The third has a whole name joined from words before a （: were only the run at the end left as it is,
+// drawing that one would get the desk to take the rest, the key's start with it.
+const CUT_HEADS = [[`${LONG}-hipimind-voice-contract-suite-rewrite-deploy-desk`, '_'], ['deploy-fix-context-collector-extension-hipimind-voice-contract', '-'], [`${LONG}（deploy-fix-names-harden-review-context`, '_']]
+const cutAt64 = (k, [head, sep], keep) => `${head.slice(0, 63 - keep)}${sep}${k}`.slice(0, 64)
+// A name joined from words, cut there: it may as well be a key cut short.
+const LONGER = `${LONG}-hipimind-voice-contract-suite-rewrite`
+
+test('peers and messages: a name cut at 64 is sent as it is wherever in a key the cut falls, and the desk refuses it as it would as named', () => {
+  // A name joined from words, cut at 63 and at 64: the first drawn and taken as before, the second
+  // sent as it is and refused (it may be a key cut short, and this one looks the same).
+  const [p63, p64] = peers([{ ref: 'zzzzzz', name: LONGER.slice(0, 63) }, { ref: 'yyyyyy', name: LONGER.slice(0, 64) }])
+  assert.deepEqual([p63.title, refusedAsSecret(p63)], [NB(LONGER.slice(0, 63)), null])
+  assert.deepEqual([p64.title, refusedAsSecret(p64)], [LONGER.slice(0, 64), 'title'])
+  const tally = []
+  for (const [format, keys] of [...fakeKeys(400), ['tk_ (letters only)', TK_LETTERS]]) {
+    let names = 0, named = 0, sentAsIs = 0, sent = 0, from = 0
+    for (const k of keys) {
+      for (const head of CUT_HEADS) {
+        for (let keep = 1; keep <= 25; keep++) {
+          const name = cutAt64(k, head, keep)
+          assert.equal(name.length, 64)
+          names++
+          if (refusedAsSecret({ key: 'zzzzzz', title: name, body: {} }) === 'title') named++
+          const [p] = peers([{ ref: 'zzzzzz', name }])
+          if (p.title === name) sentAsIs++
+          if (refusedAsSecret(p) === 'title') sent++
+          if (keep % 10 === 0) {
+            const row = { seq: 1, msg_id: 'msg_C', state: 'sent', sent_at: iso(60_000), from: { name, ref: 'zzzzzz' }, to: { name: 'feishu-assistant', ref: 'yyyyyy' } }
+            const [m] = messages(foldEvents(newState(), [row]), {}, { now: NOW })
+            if (m.body.from.name === name && refusedAsSecret(m)) from++
+          }
+        }
+      }
+    }
+    tally.push(`${format}: ${names} ${named} ${sentAsIs} ${sent} ${from}`)
+  }
+  const all = [...Object.keys(FAKE_KEYS), 'tk_ (letters only)'].map((f) => `${f}: 30000 30000 30000 30000 2400`)
+  assert.deepEqual(tally, all, 'of 400 keys × three heads (after _, after -, after （ and _) × the cut 1 to 25 into the key: names; refused as named; sent as they are; refused as sent; as who sent a message (cut 10 and 20 in), sent as it is and refused')
+})
+
+test('peers and messages: a tk_ key right after a word in lower case, nothing between, is still refused, in the title, in where (clipped to 60) and as who sent a message', () => {
+  const tally = []
+  for (const [format, keys] of [['tk_', fakeKeys(400).find(([f]) => f === 'tk_')[1]], ['tk_ (letters only)', TK_LETTERS]]) {
+    const n = [0, 0, 0, 0, 0]
+    for (const k of keys) {
+      const s = `${SHORT}${k}`, l = `${LONG}${k}`
+      if (refusedAsSecret({ key: 'zzzzzz', title: s, body: {} }) === 'title' && refusedAsSecret({ key: 'zzzzzz', title: l, body: {} }) === 'title') n[0]++
+      const [ps, pl, wl] = peers([{ ref: 'zzzzzz', name: s }, { ref: 'yyyyyy', name: l }, { ref: 'xxxxxx', name: 'sunkit-feedkey', cwd: `/w/${l}` }])
+      if (refusedAsSecret(ps) === 'title' && ps.title === s) n[1]++
+      if (refusedAsSecret(pl) === 'title' && pl.title === l) n[2]++
+      if (refusedAsSecret(wl) === 'body.where' && wl.body.where === l.slice(0, 60)) n[3]++
+      const row = { seq: 1, msg_id: 'msg_T', state: 'sent', sent_at: iso(60_000), from: { name: s, ref: 'zzzzzz' }, to: { name: 'feishu-assistant', ref: 'yyyyyy' } }
+      const [m] = messages(foldEvents(newState(), [row]), {}, { now: NOW })
+      if (refusedAsSecret(m) && m.body.from.name === s) n[4]++
+    }
+    tally.push(`${format}: ${n.join(' ')}`)
+  }
+  assert.deepEqual(tally, ['tk_: 400 400 400 400 400', 'tk_ (letters only): 400 400 400 400 400'], `of 400: refused as named (${SHORT}k and LONGk); refused with the name sent as it is: title ${SHORT}k, title LONGk, where LONGk (clipped to 60), from ${SHORT}k`)
+})
+
+test('peers: what the desk refuses once a name is sent is all it would refuse reading it as a name ({ names: true }), and more only for a key right after a _ or a word in capitals, a tk_ key right after a word, or a name cut at 64', () => {
   const names = [
     LONG, 'hipimind_voice_contract_suite_rewrite', 'foldrender-desk-export-into-repo-2026-12-25', 'sk-review-117-feedkey',
     'FD-Android-wearOS-icon-v3-redo-final', 'sk-review-117-context-collector-extension', 'frdm_context_collector_extension_notes',
@@ -216,6 +283,9 @@ test('peers: what the desk refuses once a name is sent is all it would refuse re
   // The review's A3 case, glued each way (in the 20 keys a format here, none glued after a _ happens to pass for joined).
   const gluedNames = new Set([...glued(A3_REVIEW), capsGlued(A3_REVIEW)])
   names.push(...gluedNames)
+  // Read as names, the desk takes these two as well: a name cut at 64, and a tk_ key glued to fix.
+  const beyond = [LONGER.slice(0, 64), `${SHORT}${TK_LETTERS[0]}`]
+  names.push(...beyond)
   for (const [, keys] of fakeKeys(20)) {
     for (const k of keys) {
       names.push(k, `${LONG} ${k}`, `${k}/${LONG}`, ...glued(k), capsGlued(k))
@@ -237,8 +307,8 @@ test('peers: what the desk refuses once a name is sent is all it would refuse re
     if (looksLikeSecret(name) && !refusedAsSecret(p)) takenRedrawn++
   }
   assert.equal(takenRedrawn, 5, 'taken only once redrawn: the five names joined from words (two of them LONG and another)')
-  assert.deepEqual(refusedHereOnly.filter((n) => !gluedNames.has(n)), [], 'refused here and not by the desk as a name: only a key right after a _ or a word in capitals')
-  assert.deepEqual(refusedHereOnly, [...glued(A3_REVIEW), capsGlued(A3_REVIEW)], 'read as names, the desk would take these three (A3- right after a _ or FIX)')
+  assert.deepEqual(refusedHereOnly.filter((n) => !gluedNames.has(n) && !beyond.includes(n)), [], 'refused here and not by the desk as a name: only a key right after a _ or a word in capitals, a tk_ key right after a word, or a name cut at 64')
+  assert.deepEqual(refusedHereOnly, [...glued(A3_REVIEW), capsGlued(A3_REVIEW), ...beyond], 'read as names, the desk would take these five (A3- right after a _ or FIX; a name cut at 64; tk_ right after fix)')
   // The desk's joinedName, copied: the same answer on every piece of every name here.
   for (const name of names) for (const part of name.split(/[\s/]+/)) assert.equal(joinedName(part), deskJoinedName(part), part)
 })
