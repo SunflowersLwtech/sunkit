@@ -256,6 +256,27 @@ test('tick: a refusal waits, longer each time, a 429 until its Retry-After; news
   assert.equal(rg.puts.length, 6)
 })
 
+test('tick: with a gap, news waits until that long after the last send, then goes; news undone in the gap is none', async () => {
+  const rg = await rig()
+  const gap = { gap: 180 }
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(0, gap)).why, 'first')
+  rg.sessions = [sess('aaaaaa', 'idle')]
+  assert.equal((await rg.at(60, gap)).why, null)
+  assert.equal((await rg.at(179, gap)).why, null)
+  assert.equal(rg.puts.length, 1)
+  assert.equal((await rg.at(180, gap)).why, 'changed')
+  assert.equal(rg.puts.at(-1).items[0].state, 'idle')
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(240, gap)).why, null)
+  rg.sessions = [sess('aaaaaa', 'idle')]
+  assert.equal((await rg.at(360, gap)).why, null)
+  assert.equal(rg.puts.length, 2)
+  // No gap (the default): news goes at the next look.
+  rg.sessions = [sess('aaaaaa', 'busy')]
+  assert.equal((await rg.at(420)).why, 'changed')
+})
+
 test('tick: no answer from the desk waits too (1, 2 … minutes)', async () => {
   const rg = await rig()
   rg.sessions = [sess('aaaaaa', 'busy')]

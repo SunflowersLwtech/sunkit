@@ -42,6 +42,11 @@ took (compared as a hash of the things in key order, `gate.mjs`), and with no ne
 stale after three of them (30 minutes), so a pusher that stops shows within half an hour, and one
 that is running is never near it.
 
+A mesh with many sessions has news nearly every minute (a turn starts or ends somewhere), so on a
+busy day that alone still sends most minutes. `--min-gap <s>` (default 0: none) holds news back
+until that long after the last send; it goes at the first look after, so a change shows within
+`--min-gap` + `--every` seconds and a busy hour costs at most 3600 / `--min-gap` sends.
+
 A thing the desk refused is not sent again while it is unchanged (it would be refused again and
 cost a second PUT each time). A refusal is not answered by sending again a minute later, news or
 not: a `429` waits until its `Retry-After` (an hour when it names none), another `4xx` 2, 4, 8 …

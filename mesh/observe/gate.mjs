@@ -3,14 +3,17 @@
 //
 //   digest(items, every)              one hash for one snapshot, however it was put together
 //   withoutRefused(gate, items)       what the desk refused before, left out while it is unchanged
-//   due(gate, hash, now, beatMs)      'first' | 'changed' | 'beat' | null (nothing to send)
+//   due(gate, hash, now, beatMs, gapMs)   'first' | 'changed' | 'beat' | null (nothing to send)
 //   settle(gate, hash, now, answer)   remembers a success; after a refusal, how long to wait
 //
 // A snapshot is sent when it differs from the last one the desk took, and once a beat when it
 // does not (the desk shows when each feed was last heard from, and calls it stale after three
 // times its every_s). Every send costs the desk reads and CPU even when nothing changed, so a
 // snapshot with no news is not sent between beats. A refusal is not answered by sending again a
-// minute later: the gate waits, longer each time, and a 429 until its Retry-After.
+// minute later: the gate waits, longer each time, and a 429 until its Retry-After. A mesh with
+// many sessions has news nearly every minute (a turn starts or ends somewhere); a gap (gapMs, off
+// by default) makes news wait until that long after the last send, so a busy hour costs at most
+// one send a gap.
 import crypto from 'node:crypto'
 
 /** How often a snapshot with no news is sent anyway, and the every_s the desk is told. */
@@ -56,11 +59,14 @@ export function noteRefused(gate, items, dropped) {
   }
 }
 
-/** Whether to send this snapshot now, and why; null when not. Never while waiting after a refusal. */
-export function due(gate, hash, now, beatMs = BEAT_S * 1000) {
+/**
+ * Whether to send this snapshot now, and why; null when not. Never while waiting after a refusal;
+ * news not until gapMs after the last send (it is still news at the next look, and goes then).
+ */
+export function due(gate, hash, now, beatMs = BEAT_S * 1000, gapMs = 0) {
   if (now < gate.until) return null
   if (gate.hash === null) return 'first'
-  if (gate.hash !== hash) return 'changed'
+  if (gate.hash !== hash) return now - gate.sentAt >= gapMs ? 'changed' : null
   if (now - gate.sentAt >= beatMs) return 'beat'
   return null
 }

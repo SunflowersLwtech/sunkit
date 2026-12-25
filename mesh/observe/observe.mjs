@@ -6,6 +6,7 @@
 //   node mesh/observe/observe.mjs --desk-feed              # send it to the desk once
 //   node mesh/observe/observe.mjs --desk-feed --every 60   # look every 60 s; send what changed, until stopped
 //   node mesh/observe/observe.mjs --desk-feed --every 60 --beat 600   # with no news, send once in 600 s
+//   node mesh/observe/observe.mjs --desk-feed --every 60 --min-gap 180   # news at most once in 180 s
 //
 // Reads the relay with GETs only: /v1/sessions (who is on) and /v1/events (the delivery log, from
 // where the last read stopped). Nothing is written to the mesh. Sends the desk one feed snapshot
@@ -14,7 +15,8 @@
 // replaces the last one; one is sent only when the relay answered, so a relay that is down never
 // empties the page. With --every it is sent when it differs from the last one the desk took, and
 // with no news once a beat (--beat, default 600 s, which is also the every_s the desk is told: it
-// calls a feed stale after three of them); a refusal waits before the next try (gate.mjs).
+// calls a feed stale after three of them); --min-gap (default 0: none) holds news back until that
+// long after the last send; a refusal waits before the next try (gate.mjs).
 //
 // Environment:
 //   MESH_HOME                     where config.json and the token are (default ~/.claude-mesh);
@@ -122,10 +124,10 @@ export async function send(cfg, items, every) {
  * (it changed, a beat is due, and no refusal is being waited out). Returns what it did: {why}
  * null when nothing was sent, else the send's answer, and `wait_ms` after a refusal.
  */
-export async function tick(cfg, state, gate, { beat = BEAT_S, now = Date.now() } = {}) {
+export async function tick(cfg, state, gate, { beat = BEAT_S, gap = 0, now = Date.now() } = {}) {
   const snap = await snapshot(cfg, state, now)
   const items = withoutRefused(gate, snap.items)
-  const why = due(gate, digest(items, beat), now, beat * 1000)
+  const why = due(gate, digest(items, beat), now, beat * 1000, gap * 1000)
   if (!why) return { why: null, snap }
   let r
   try {
@@ -162,11 +164,11 @@ async function once(cfg, state, every) {
   }
 }
 
-async function look(cfg, state, gate, beat) {
+async function look(cfg, state, gate, beat, gap) {
   const at = new Date().toISOString()
   let t
   try {
-    t = await tick(cfg, state, gate, { beat })
+    t = await tick(cfg, state, gate, { beat, gap })
   } catch (err) {
     console.log(JSON.stringify({ at, relay: 'failed', error: String(err?.message ?? err).slice(0, 200), sent: false }))
     return
@@ -197,12 +199,15 @@ async function main(argv) {
   const b = argv.indexOf('--beat')
   const beat = b >= 0 ? Number(argv[b + 1]) : Math.max(BEAT_S, every)
   if (!(Number.isInteger(beat) && beat >= every && beat <= 3600)) throw new Error('--beat is --every to 3600 seconds')
+  const g = argv.indexOf('--min-gap')
+  const gap = g >= 0 ? Number(argv[g + 1]) : 0
+  if (!(Number.isInteger(gap) && gap >= 0 && gap <= beat)) throw new Error('--min-gap is 0 to --beat seconds')
   const gate = newGate()
   let stop = false
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop = true })
   while (!stop) {
     const t = Date.now()
-    await look(cfg, state, gate, beat)
+    await look(cfg, state, gate, beat, gap)
     // Sleep in short steps so a stop is quick.
     while (!stop && Date.now() - t < every * 1000) await new Promise((r) => setTimeout(r, 500))
   }
