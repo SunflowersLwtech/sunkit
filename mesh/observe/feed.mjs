@@ -106,13 +106,14 @@ const drop = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !==
 
 /**
  * The relay's sessions as `peer` things, keyed by their ref.
- * `extras` (default false) adds the optional body fields the desk's Mesh redo draws:
+ * `extras` (default true) adds the optional body fields the desk's Mesh redo draws:
  * status (the relay's own word: busy|idle|reconnecting), agent and repo, all from
- * GET /v1/sessions (SessionView). Off by default: a desk that has not integrated the
- * new keys refuses a body with them (400), so the pusher keeps the old shape until
- * MESH_DESK_EXTRAS=1 says the desk takes them. Old desks ignore nothing — they refuse.
+ * GET /v1/sessions (SessionView). On by default: foldrender.dev takes them since the
+ * Desk evolution (#875). A desk that has not integrated the new keys refuses a body
+ * with them (400) — MESH_DESK_EXTRAS=0 keeps the old shape for it. Old desks ignore
+ * nothing — they refuse.
  */
-export function peers(sessions, names = {}, { extras = false } = {}) {
+export function peers(sessions, names = {}, { extras = true } = {}) {
   const out = []
   const seen = new Set()
   for (const s of sessions) {

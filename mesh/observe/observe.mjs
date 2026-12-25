@@ -26,8 +26,9 @@
 //   FOLDRENDER_DESK               default desk (the token's own desk)
 //   MESH_DESK_SOURCE              default mesh (the feed's name on the desk)
 //   MESH_DESK_MACHINES            a JSON file {"<device or herdr machine>": "<the desk's name>"}
-//   MESH_DESK_EXTRAS              1 to send the peer body's optional status/agent/repo (the desk's
-//                                 Mesh redo draws them; an older desk refuses them, so off by default)
+//   MESH_DESK_EXTRAS              0 to keep the old peer shape (a desk before the Mesh redo
+//                                 refuses the new keys); on by default — foldrender.dev takes
+//                                 status/agent/repo since the Desk evolution (#875)
 // Tokens are read from files and sent in request headers only: never on a command line, never
 // printed. Each run prints one JSON line a send (counts, statuses), nothing else.
 import fs from 'node:fs'
@@ -56,7 +57,7 @@ export function config(env = process.env) {
     api: String(env.FOLDRENDER_API ?? 'https://foldrender.dev/artifacts/api').replace(/\/$/, ''),
     desk: env.FOLDRENDER_DESK ?? 'desk',
     source: env.MESH_DESK_SOURCE ?? 'mesh',
-    extras: env.MESH_DESK_EXTRAS === '1' || env.MESH_DESK_EXTRAS === 'true',
+    extras: !(env.MESH_DESK_EXTRAS === '0' || env.MESH_DESK_EXTRAS === 'false'),
     names,
   }
 }

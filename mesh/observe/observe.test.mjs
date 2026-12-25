@@ -26,7 +26,7 @@ test('peers: one a session, its state in the desk\'s words, its machine by the d
     { ref: 'aaaaaa', name: 'dup' },
   ], NAMES)
   assert.deepEqual(out.map((p) => [p.key, p.state, p.body.machine]), [['aaaaaa', 'busy', 'M4'], ['bbbbbb', 'away', 'mone'], ['cccccc', 'unknown', 'mone']])
-  assert.deepEqual(out[0].body, { machine: 'M4', account: 'duocode', ref: 'aaaaaa', harness: 'claude', model: 'claude-opus-5-5', mode: 'push', where: 'HipiMind' })
+  assert.deepEqual(out[0].body, { machine: 'M4', account: 'duocode', ref: 'aaaaaa', harness: 'claude', model: 'claude-opus-5-5', mode: 'push', where: 'HipiMind', status: 'busy', agent: 'claude' })
   assert.equal(out[1].body.mode, 'pull')
   assert.equal(out[1].body.where, 'obsun')
   // Nothing that changes every minute: a snapshot with no news writes nothing on the desk.
@@ -76,9 +76,14 @@ test('peers: a name joined from words that the desk would refuse as a secret is 
 
 })
 
-test('peers: extras off by default — no status/agent/repo in the body (an old desk refuses them)', () => {
-  const out = peers([{ ref: 'aaaaaa', name: 'hm', device: 'sunfl', status: 'busy', agent: 'claude', repo: 'sunkit' }], NAMES)
-  assert.ok(!('status' in out[0].body) && !('agent' in out[0].body) && !('repo' in out[0].body))
+test('peers: extras on by default — the relay\'s status/agent/repo in the body (the desk\'s Mesh redo draws them); =0 keeps the old shape', () => {
+  const sess = [{ ref: 'aaaaaa', name: 'hm', device: 'sunfl', status: 'busy', agent: 'claude', repo: 'sunkit' }]
+  const out = peers(sess, NAMES)
+  assert.equal(out[0].body.status, 'busy')
+  assert.equal(out[0].body.agent, 'claude')
+  assert.equal(out[0].body.repo, 'sunkit')
+  const old = peers(sess, NAMES, { extras: false })
+  assert.ok(!('status' in old[0].body) && !('agent' in old[0].body) && !('repo' in old[0].body))
 })
 
 test('peers: extras on adds the relay\'s own status, agent and repo; state stays the desk\'s word', () => {
@@ -100,12 +105,13 @@ test('peers: extras on adds the relay\'s own status, agent and repo; state stays
   assert.equal(out[2].body.status, 'idle')
 })
 
-test('config: MESH_DESK_EXTRAS=1 turns the extras on; unset keeps them off', () => {
+test('config: extras on by default (foldrender.dev takes them, #875); MESH_DESK_EXTRAS=0 keeps the old shape', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-observe-cfg-'))
-  assert.equal(config({ MESH_HOME: dir }).extras, false)
+  assert.equal(config({ MESH_HOME: dir }).extras, true)
   assert.equal(config({ MESH_HOME: dir, MESH_DESK_EXTRAS: '1' }).extras, true)
   assert.equal(config({ MESH_HOME: dir, MESH_DESK_EXTRAS: 'true' }).extras, true)
   assert.equal(config({ MESH_HOME: dir, MESH_DESK_EXTRAS: '0' }).extras, false)
+  assert.equal(config({ MESH_HOME: dir, MESH_DESK_EXTRAS: 'false' }).extras, false)
 })
 
 test('snapshot: cfg.extras carries the peer extras through to the items', async () => {
