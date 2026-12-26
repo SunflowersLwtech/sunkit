@@ -21,22 +21,36 @@ The skill is written in Chinese (its trigger words included); it fires on asks l
 - **Multi-diagram pages stay self-contained**: one set of identifiers across overview and
   detail diagrams, every required number somewhere on a canvas, everything inlined in
   one file.
-- **Before delivery**: render the page and look at it (a green validation script is not a
-  geometry check), hunt down dangling references, keep implementation identifiers away
-  from non-engineering readers, and ship no agent fingerprints.
+- **Before delivery**: run the skill's own gates, render the page and look at it (a green
+  validation script is not a geometry check), hunt down dangling references, keep
+  implementation identifiers away from non-engineering readers, and ship no agent
+  fingerprints.
 - **Every page is published**: the self-contained HTML goes to FoldRender with
-  `foldrender publish`, and the returned `…/artifacts/<login>/<name>` link ships together
-  with the local file path. Private by default; widening access is an explicit choice.
-  The host app's own artifact or canvas is never the delivery.
+  `foldrender publish`, and the returned link ships together with the local file path.
+  Private by default; widening access is an explicit choice. The host app's own artifact
+  or canvas is never the delivery.
 
-## Renderers (all optional)
+## One skill, three layers — no renderer plugins
 
-| Reader | Use | Output |
-|---|---|---|
-| One-page explainer of a complex question | [answer-me-with-html](https://github.com/QingYunA/answer-me-with-html) ("am") | offline single-file HTML |
-| A picture for chat / docs / mobile (default) | [diagram-design](https://github.com/cathrynlavery/diagram-design) | PNG, or SVG embedded in the page |
-| System diagrams explored on a desktop (architecture, dataflow, sequence, workflow, state machine, ER, timeline) | [archify](https://github.com/tt-a1i/archify) | interactive HTML **plus** a static fallback page assembled by `scripts/archify-page.mjs` |
-| Unsure, chart-type data, or neither of the above installed | diagram-design; with neither installed, hand-write the SVG/HTML — the skill's rules still govern what goes on the canvas | — |
+Static delivery needs no renderer runtime: the agent writes HTML/SVG directly from the
+vendored knowledge, and the browser renders it.
+
+| Layer | What it holds |
+|---|---|
+| `SKILL.md` | Routing + the "express it well" discipline (information on the canvas, prose budgets, self-containment, reader-appropriate vocabulary, render-and-look) |
+| `references/` | The full diagram-design knowledge set (62 files, 44 diagram types, verbatim, MIT), the am STE writing rules (verbatim, MIT), a type index, mobile geometry, tooling notes |
+| `gates/` | Own acceptance scripts, run for real: geometry (CJK-aware, per-figure, optional headless measurement), contrast, font loading, prose budget, self-containment |
+
+Retired, with no adapters kept: the archify interactive runtime (desktop exploration is
+covered by FoldRender canvases — `foldrender canvas`), the answer-me-with-html compiler
+(its STE writing rules live in `references/am-ste/`), and draw.io as a drawing entry
+point (`.drawio` stays a format-interchange path).
+
+Routing in one line: a picture for chat/docs/mobile → write HTML/SVG from the type
+references, export PNG; an explainer or report → a multi-figure page, `foldrender
+publish`; click-through exploration on a desktop → publish, then `foldrender canvas`;
+structured collaborative deliverables (sheet / doc / deck / data / motion / meeting /
+design) → `foldrender new <kind>`; `.drawio` interchange → drawio-skill.
 
 ## Install
 
@@ -45,42 +59,32 @@ The skill is written in Chinese (its trigger words included); it fires on asks l
 /plugin install show-me@sunkit
 ```
 
-The skill works on its own: with none of the renderers installed it still governs what a
-diagram must carry, and degrades to hand-written SVG/HTML plus PNG export through any
-available headless Chromium.
-
-The renderers are optional companions. `archify` and `answer-me-with-html` come from this
-same marketplace and install **disabled** (`defaultEnabled: false`) — on purpose: they
-should never surface as `/archify:*` or `/answer-me-with-html:*` slash commands. show-me
-is the single entry point and drives them by reading their `SKILL.md` at the installed
-path. `diagram-design` comes from its own marketplace:
-
-```
-/plugin marketplace add cathrynlavery/diagram-design
-/plugin install diagram-design@diagram-design
-/plugin install archify@sunkit
-/plugin install answer-me-with-html@sunkit
-```
-
-Agent-facing details on all three handoffs, PNG export, CJK fonts and the pitfalls of
-each renderer: [skills/show-me/references/tooling.md](skills/show-me/references/tooling.md).
+No companion plugins are required. The `foldrender` CLI publishes every page
+([foldrender-kit](https://github.com/SunflowersLwtech/foldrender-kit)): install with
+`curl -fsSL https://foldrender.dev/install.sh | sh`, then `foldrender login`. The
+`foldrender-artifacts` skill and `foldrender help <command>` are the single source for
+command semantics; this skill does not restate them.
 
 ## Scripts
 
 | File | What it does |
 |---|---|
-| `scripts/archify-env.sh` | Locates the installed `archify@sunkit` plugin, builds an `ARCHIFY_CHROME` wrapper that runs the cached `chrome-headless-shell` with `--use-mock-keychain --password-store=basic` (no macOS keychain prompts), and disables archify's update check |
-| `scripts/amwh-env.sh` | Locates the installed `answer-me-with-html@sunkit` skill and disables its update check and auto-open |
-| `scripts/archify-page.mjs` | Assembles one or more archify interactive HTML files into one page (each diagram = full-size SVG + cards + a fullscreen button for the interactive version); drives Chrome over the DevTools protocol, no playwright needed |
+| `scripts/export-png.py` | Exports the page's `<svg>` to PNG through the cached `chrome-headless-shell` (keychain-safe flags, viewBox-sized window, font-load budget); no playwright needed |
+| `scripts/export_svg.py` | Standalone inline-safe SVG export (vendored from diagram-design, MIT) |
+| `scripts/drawio_extract.py`, `scripts/mermaid_extract.py`, `scripts/excalidraw_extract.py` | Extract — never render — an existing diagram into a digest for redrawing (vendored from diagram-design, MIT) |
 
-## Requirements
+## Gates
 
-- Node.js ≥ 20 for the scripts and both `sunkit` companion plugins; `archify-page.mjs`
-  wants Node ≥ 22 (built-in `WebSocket`).
-- PNG export needs a Playwright Chromium; a `chrome-headless-shell` already in the
-  Playwright cache is enough. The tooling notes walk the whole dependency chain and its
-  fallbacks.
-- The `foldrender` CLI publishes every page ([foldrender-kit](https://github.com/SunflowersLwtech/foldrender-kit)):
-  install with `curl -fsSL https://foldrender.dev/install.sh | sh`, then `foldrender login`.
-  The `foldrender-artifacts` skill covers publishing, sharing, reading pages back and
-  editing them in place.
+`gates/geometry.py` (static + `--render`), `gates/contrast.py`, `gates/fontload.py`,
+`gates/prose-budget.py`, `gates/selfcontained.py`. Python 3 standard library only,
+deterministic, no network. Exit 0 = pass, 1 = findings (including explicit
+RULE NOT APPLICABLE / NO APPLICABLE OBJECTS notices — never a bare green), 2 =
+usage/environment error. `--render`, `fontload.py` and PNG export need a
+`chrome-headless-shell` in the Playwright cache; the tooling notes walk the dependency
+chain and its fallbacks.
+
+## Licenses
+
+The discipline, routing and gates are own work. Vendored knowledge and scripts are MIT:
+diagram-design (Cathryn Lavery) and answer-me-with-html's STE section — see
+`skills/show-me/references/NOTICE` and `THIRD_PARTY_LICENSES.md`.
