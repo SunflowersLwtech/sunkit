@@ -24,7 +24,7 @@
 //                             auto/glm-5.4 arrives as group/auto-glm-5-4)
 //   fleet-watch's health probes (ctx.agent "fleet-watch", and a body that
 //   is the probe itself: see isProbe)
-//                           -> options.probe, else claude/claude-opus-5-5:
+//                           -> options.probe, else claude/claude-opus-5-6:
 //                             sent to group/flash-ds they landed on its
 //                             tier billed by the request (Copilot, 200 a
 //                             month) once the tiers before it were out,
@@ -67,7 +67,7 @@
 
 const FREE = "group/flash-ds"
 const PAID = "group/flash-paid"
-const SEAT = "claude/claude-opus-5-5"
+const SEAT = "claude/claude-opus-5-6"
 const PROBE = "fleet-watch"
 const SECRETARY_SEAT = "group/secretary-seat"
 const PASSTHROUGH = /^(deepseek\/|always-up|devin\/|group\/flash-paid|zcode\/|workbuddy\/|litellm-claude-api\/|auto\/glm-|group\/auto-glm-)/  // 11-09: cc-compactor 的压缩请求发 litellm-claude-api/*，不放行就被改写到 flash-ds（现为 WorkBuddy），专用 Haiku 通道一个都走不到

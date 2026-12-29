@@ -55,7 +55,7 @@ def gateway():
                     headers[k.strip()] = v.strip()
             if p.get("api_key"):
                 headers["Authorization"] = "Bearer " + p["api_key"]
-            return p["base_url"].rstrip("/"), headers, opts.get("model") or p.get("model") or "claude-opus-5-5", opts.get("provider")
+            return p["base_url"].rstrip("/"), headers, opts.get("model") or p.get("model") or "claude-opus-5-6", opts.get("provider")
     return None
 
 

@@ -9,13 +9,13 @@ Plain `claude` talks to Anthropic on this machine's Claude seat. Everything else
 
 ## 1. The magpie gateway: other models inside Claude Code
 
-`claude-gw` starts a Claude Code session on the gateway (llm-gateway, `http://100.116.218.86:3425`; this machine's key is in `~/.claude/magpie-settings.json`). The `/model` picker in a claude-gw session lists the frontier rows below; `/model <id>` takes any id `harness-run models` prints.
+`claude-gw` starts a Claude Code session on the gateway, on Opus 5.6 unless `--model` is given (llm-gateway, `http://100.116.218.86:3425`; this machine's key is in `~/.claude/magpie-settings.json`). The `/model` picker in a claude-gw session lists the frontier rows below; `/model <id>` takes any id `harness-run models` prints.
 
 Routing groups (magpie `routing=order`, `stays=session`: one member per session for the prompt cache, the next member when it fails or runs out):
 
 | id | chain |
 |---|---|
-| `claude-opus-5-5` (Opus row, claude-gw's default) | Opus 5.5 on the three Claude Team seats → Kiro Opus 5.5 → `claude-sonnet-5-5` |
+| `claude-opus-5-5` (Opus row) | Opus 5.5 on the three Claude Team seats → Kiro Opus 5.5 → `claude-sonnet-5-5` |
 | `claude-sonnet-5-5` | Sonnet 5.5 on the seats → Zed Sonnet 5.5 → Kiro Sonnet 5.5 → `frontier` |
 | `claude-haiku-5-5` | Haiku 5.5 on the seats → Zed Haiku 5.5 → Kiro Haiku 5.5 → DeepSeek V4.1 Flash → GLM-5.3 Flash → Go Haiku |
 | `claude-fable-5-1` | `claude-opus-5-5` (no Fable on the gateway) |
