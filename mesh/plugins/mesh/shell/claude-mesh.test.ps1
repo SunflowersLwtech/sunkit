@@ -21,15 +21,15 @@ function Check($paired, $key, $cmd, $want) {
   try { $got = (powershell -NoProfile -Command $code 2>&1 | Out-String).Trim() } finally { $env:USERPROFILE = $old }
   if ($got -eq $want) { "ok   paired=$paired key=${key}: $cmd" } else { "FAIL paired=$paired key=${key}: $cmd -> '$got', want '$want'"; $script:fail = 1 }
 }
-Check $true $true 'claude' 'claude --settings GW --model claude-opus-5-5 --channels plugin:mesh@sunkit'
-Check $true $true 'claude -p hi' 'claude --settings GW --model claude-opus-5-5 -p hi'
+Check $true $true 'claude' 'claude --settings GW --model claude-opus-5-6 --channels plugin:mesh@sunkit'
+Check $true $true 'claude -p hi' 'claude --settings GW --model claude-opus-5-6 -p hi'
 Check $true $true 'claude --model x' 'claude --settings GW --model x --channels plugin:mesh@sunkit'
 Check $true $true 'claude -p hi --model x' 'claude --settings GW -p hi --model x'
 Check $true $true 'claude mcp list' 'claude mcp list'
 Check $true $true 'claude --version' 'claude --version'
 Check $true $true 'claude-degw' 'claude --channels plugin:mesh@sunkit'
 Check $true $true 'claude-degw -p hi' 'claude -p hi'
-Check $false $true 'claude' 'claude --settings GW --model claude-opus-5-5'
+Check $false $true 'claude' 'claude --settings GW --model claude-opus-5-6'
 Check $false $true 'claude-degw' 'claude'
 Check $true $false 'claude -p hi' 'claude -p hi'
 Check $true $false 'claude' 'claude --channels plugin:mesh@sunkit'

@@ -110,6 +110,14 @@ class GwFallback(unittest.TestCase):
         self.assertIsNone(self.flag())
         self.assertIn("probe ok 200", self.log())
 
+    def test_a_config_that_names_no_model_is_probed_with_opus(self):
+        p = os.path.join(self.home, "config.toml")
+        lines = open(p).readlines()
+        with open(p, "w") as f:
+            f.writelines(l for l in lines if not l.startswith("model = "))
+        self.run_once()
+        self.assertEqual(Fake.seen, [("/v1/messages", "k1", "claude-opus-5-6")])
+
     def test_three_failures_switch_to_direct_and_wait_for_idle(self):
         Fake.status = 503
         out = ""
@@ -254,8 +262,8 @@ class Bypass(unittest.TestCase):
 
     def test_gateway_only_model_names_become_opus_when_direct(self):
         out = self.run_bypass(model="auto/kimi-k3", env_model="frontier", flag="http://100.116.218.86:3425")
-        self.assertTrue(out["args"].endswith("--model claude-opus-5-5"), out["args"])
-        self.assertEqual(out["ANTHROPIC_MODEL"], "claude-opus-5-5")
+        self.assertTrue(out["args"].endswith("--model claude-opus-5-6"), out["args"])
+        self.assertEqual(out["ANTHROPIC_MODEL"], "claude-opus-5-6")
         out = self.run_bypass(model="claude-sonnet-5-5", env_model="claude-sonnet-5-5", flag="http://100.116.218.86:3425")
         self.assertTrue(out["args"].endswith("--model claude-sonnet-5-5"), out["args"])
 

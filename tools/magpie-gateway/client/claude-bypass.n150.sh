@@ -20,9 +20,9 @@ fi
 F=/feishu-cc/gw-fallback/direct
 if [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -f "$F" ] && [ "$ANTHROPIC_BASE_URL" = "$(cat "$F" 2>/dev/null)" ]; then
   unset ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST
-  [[ "${ANTHROPIC_MODEL:-claude-}" == claude-* ]] || export ANTHROPIC_MODEL=claude-opus-5-5
+  [[ "${ANTHROPIC_MODEL:-claude-}" == claude-* ]] || export ANTHROPIC_MODEL=claude-opus-5-6
   for i in "${!out[@]}"; do
-    if [ "${out[$i]}" = "--model" ] && [[ "${out[$((i + 1))]:-}" != claude-* ]]; then out[$((i + 1))]=claude-opus-5-5; fi
+    if [ "${out[$i]}" = "--model" ] && [[ "${out[$((i + 1))]:-}" != claude-* ]]; then out[$((i + 1))]=claude-opus-5-6; fi
   done
   export GW_FALLBACK_DIRECT=1
 fi

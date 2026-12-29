@@ -15,7 +15,7 @@ function claude {
   $info = $false
   foreach ($a in $args) { if ($a -in @('-h', '--help', '-v', '--version')) { $info = $true } }
   if ($subcommand -or $info -or -not (Test-Path $gw)) { claude-degw @args; return }
-  $model = @('--model', 'claude-opus-5-5')
+  $model = @('--model', 'claude-opus-5-6')
   $meshHome = if ($env:MESH_HOME) { $env:MESH_HOME } else { Join-Path $HOME '.claude-mesh' }
   $join = Test-Path (Join-Path $meshHome 'config.json')
   foreach ($a in $args) {

@@ -31,14 +31,14 @@ const run = (body, c) => {
 
 test("a fleet-watch probe of a group no client takes goes to a seat, never to group/flash-ds", () => {
   for (const g of ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "frontier", "always-up"]) {
-    assert.equal(run(probe(g), ctx("fleet-watch")), "claude/claude-opus-5-5", g)
+    assert.equal(run(probe(g), ctx("fleet-watch")), "claude/claude-opus-5-6", g)
   }
 })
 
 test("a probe of the free route tests that route", () => {
   assert.equal(run(probe("flash-ds"), ctx("fleet-watch")), "group/flash-ds")
   assert.equal(run(probe("other"), ctx("fleet-watch", { free: "group/other" })), "group/other")
-  assert.equal(run(probe("flash-ds"), ctx("fleet-watch", { free: "group/other" })), "claude/claude-opus-5-5")
+  assert.equal(run(probe("flash-ds"), ctx("fleet-watch", { free: "group/other" })), "claude/claude-opus-5-6")
 })
 
 // what server/fleet-watch.py sends, read from its source: a change to its
@@ -56,7 +56,7 @@ test("fleet-watch.py's own probe of each of its groups goes where it should", ()
   const names = [...groups[1].matchAll(/"([^"]+)"/g)].map((x) => x[1])
   assert.ok(names.includes("flash-ds") && names.length >= 3, names.join(","))
   for (const g of names) {
-    const want = g === "flash-ds" ? "group/flash-ds" : g === "flash-paid" ? "group/flash-paid" : "claude/claude-opus-5-5"
+    const want = g === "flash-ds" ? "group/flash-ds" : g === "flash-paid" ? "group/flash-paid" : "claude/claude-opus-5-6"
     assert.equal(run(ask(g), ctx("fleet-watch")), want, g)
   }
 })
@@ -64,7 +64,7 @@ test("fleet-watch.py's own probe of each of its groups goes where it should", ()
 test("the probe with its question as one text block is a probe too", () => {
   const b = probe("frontier")
   b.messages[0].content = [{ type: "text", text: b.messages[0].content }]
-  assert.equal(run(b, ctx("fleet-watch")), "claude/claude-opus-5-5")
+  assert.equal(run(b, ctx("fleet-watch")), "claude/claude-opus-5-6")
 })
 
 test("fleet-watch's name on anything but the probe itself gets no seat", () => {
@@ -91,7 +91,7 @@ test("fleet-watch's name on anything but the probe itself gets no seat", () => {
 
 test("options.probe picks where probes go", () => {
   assert.equal(run(probe("frontier"), ctx("fleet-watch", { probe: "grok/grok-4.7" })), "grok/grok-4.7")
-  assert.equal(run(probe("frontier"), ctx("fleet-watch", { probe: "" })), "claude/claude-opus-5-5")
+  assert.equal(run(probe("frontier"), ctx("fleet-watch", { probe: "" })), "claude/claude-opus-5-6")
 })
 
 test("the same one-word question from any other agent still goes to group/flash-ds", () => {
@@ -109,7 +109,7 @@ test("a request under fleet-watch's name that brings tools is split like any oth
   assert.equal(run(cc("claude-opus-5-5"), ctx("fleet-watch", { sessions: [SESSION] })), "claude/claude-opus-5-5")
   const noTools = probe("frontier")
   noTools.tools = []
-  assert.equal(run(noTools, ctx("fleet-watch")), "claude/claude-opus-5-5")
+  assert.equal(run(noTools, ctx("fleet-watch")), "claude/claude-opus-5-6")
 })
 
 test("a probe that names a real route of its own is left as asked", () => {
@@ -134,6 +134,7 @@ test("a session not on the list goes to group/flash-ds", () => {
 test("a listed session keeps its own Claude model as the claude provider's", () => {
   const o = { sessions: [SESSION] }
   assert.equal(run(cc("claude-opus-5-5"), ctx("claude", o)), "claude/claude-opus-5-5")
+  assert.equal(run(cc("claude-opus-5-6"), ctx("claude", o)), "claude/claude-opus-5-6")
   assert.equal(run(cc("group/claude-sonnet-5-5"), ctx("claude", o)), "claude/claude-sonnet-5-5")
   assert.equal(run(cc("frontier"), ctx("claude", o)), "group/flash-ds")
 })
@@ -236,7 +237,7 @@ test("a full pool changes nothing for anyone but the leased secretary", () => {
   assert.equal(run(cc("claude-opus-5-5", "x"), ctx("claude", unleased)), "group/flash-ds")
   const sec = cc("claude-opus-5-5", "x"); sec.system = [{ type: "text", text: feishu }]
   assert.equal(run(sec, ctx("claude", unleased)), "group/flash-paid")
-  assert.equal(run(probe("frontier"), ctx("fleet-watch", full)), "claude/claude-opus-5-5")
+  assert.equal(run(probe("frontier"), ctx("fleet-watch", full)), "claude/claude-opus-5-6")
 })
 
 // 2026-11-16: the Team API overflow lanes were removed for good (subscriber API credits do not cover Claude Code);
