@@ -24,11 +24,11 @@ packaged as a plugin marketplace.
 | [search](plugins/search) | Skills | One search router with its member skills alongside: structured vertical search (anysearch), Exa MCP search/fetch and the vendored exa research/agent skills, and verbatim page retrieval |
 | [obsidian-wiki](plugins/obsidian-wiki) | Skill | Use an Obsidian vault as the agent's long-term memory — recall before answering, indexed writes, self-correcting wiki, multi-device sync lessons |
 | [mesh](mesh) | Channel plugin + relay | `list_agents` / `send_message` between Claude Code sessions on different accounts and machines, through a self-hosted relay |
-| [show-me](plugins/show-me) | Skill | Delivery discipline for diagrams and explainers — information on the canvas, prose budgets, self-contained multi-diagram pages; hands off to diagram-design / archify / answer-me-with-html, each optional |
+| [show-me](plugins/show-me) | Skill | Delivery discipline for diagrams and explainers — information on the canvas, prose budgets, self-contained multi-diagram pages written from vendored diagram knowledge and checked by its own gates; no renderer plugins needed |
 | [brief-pdf](plugins/brief-pdf) | Skill | Polished A4 brief PDFs from an HTML source via headless Chrome — measures every page for overflow and renders cache-proof, so the PDF always contains what was measured |
 | [ppt-deck](plugins/ppt-deck) | Skill + Scripts | Short decks as an editable PPTX plus a PDF with the same layout, from one coordinate table — text measured with the real fonts, PPTX checked in LibreOffice offline, read back for baked pages and leaked words; prompts for text-free AI line art |
 | [web-deploy](plugins/web-deploy) | Skill + Script | Deploy to Vercel or Render through APIs and GitHub Actions — env vars, deploy state, GHCR-image Render services, Supabase migration repair; no dashboard clicking |
-| [archify](https://github.com/tt-a1i/archify) | Skill (third-party, installs disabled) | tt-a1i/archify pinned to a reviewed commit: typed JSON rendered as interactive standalone HTML diagrams. Not a slash command of its own; the [show-me](plugins/show-me) skill reads its `SKILL.md` from the install path |
+| [archify](https://github.com/tt-a1i/archify) | Skill (third-party, installs disabled) | tt-a1i/archify pinned to a reviewed commit: typed JSON rendered as interactive standalone HTML diagrams. Standalone and optional; enable it to use it |
 | [cua](plugins/cua) | Skills | One entry point for computer / browser / phone automation: router skill, macOS desktop harness, phone & emulator skill with working scripts, install pointers for third-party CDP tools |
 
 Not a plugin: [tools/session-rescue](tools/session-rescue) holds two standalone Python scripts that get stuck or archived Claude sessions back.
@@ -90,7 +90,7 @@ original repositories with full commit history preserved (`git subtree`):
 
 ## Requirements
 
-- `show-me` works standalone; the renderers it hands off to are optional (diagram-design from its own marketplace, [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design); `archify` and `answer-me-with-html` from this one, installed disabled by design).
+- `show-me` needs no renderer plugin. Its page-measuring gates and PNG export need a `chrome-headless-shell` in the Playwright cache; publishing needs the `foldrender` CLI. `archify` and `answer-me-with-html` are standalone optional plugins, installed disabled by design.
 - `mcp-creator-growth` needs [uv](https://docs.astral.sh/uv/) installed (`uvx` launches the server straight from its plugin directory).
 - `archify` needs Node.js 18+ and a Chrome or Chromium binary (`ARCHIFY_CHROME`); on macOS wrap the binary so it gets `--use-mock-keychain --password-store=basic`, otherwise headless runs can prompt for the login keychain.
 - `brief-pdf` needs a Chrome/Chromium binary (`CHROME_BIN`, or `npx playwright install chromium`) and `poppler-utils` (`pdfinfo`, `pdftoppm`).

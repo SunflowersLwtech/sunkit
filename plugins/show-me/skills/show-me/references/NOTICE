@@ -1,0 +1,53 @@
+# NOTICE — show-me 统一创作 skill
+
+Copyright (c) 2026 SunflowersLwtech.
+
+本 skill 的纪律、路由与门禁为自有作品；以下第三方材料按 MIT 许可逐字吸收或改写，
+署名与许可全文见 references/ 下的 LICENSE 文件与 THIRD_PARTY_LICENSES.md。
+
+## 逐字 vendor（除下面写明的 6 个文件外未改写，字节一致）
+
+- references/diagram-design/ — diagram-design v2.6.68 的全部 62 个 reference 文件
+  （44 个 type-*.md 及 primitives / style-guide / layout-budget / semantic-patterns /
+  output-spec / profiles / import-* / export* 等）。
+  Copyright (c) 2025 Cathryn Lavery. MIT. 上游：github.com/cathrynlavery/diagram-design
+  来源：上游插件发布包 2.6.68。上游已有更新的版本（如 2.6.259，76 文件、54 型）；
+  本次固定在 62 文件 / 44 型的版本，升级时先读上游的新提交，再整体替换并重跑验证。
+  其中 primitive-icons.md 收录了第三方图标（Tabler Icons、Simple Icons、
+  log-z/logos），来源与许可见 THIRD_PARTY_LICENSES.md。
+  与上游不同的 5 个文件：primitive-icons.md 删去 24 个许可不合适或查不到的图标，改正
+  其余 5 个 Simple Icons 图标的许可，并写明没有图标时怎么画；
+  type-high-level.md、type-dp-integration.md 各在图标名一行补了同一条说明，并把示例里
+  已删的图标换成通用图标；type-it-state.md 的示例同样换成通用图标；
+  import-drawio.md 写明 Google Cloud 没有图标时怎么画。其余 57 个逐字未改。
+
+- references/am-ste/STE.md — answer-me-with-html v0.5.11 SKILL.md 的
+  "## 6. Say less (the text in the draft)" 一节逐字摘录（STE 写作规则）。
+  Copyright (c) 2026 Answer me with HTML contributors. MIT.
+  上游：github.com/QingYunA/answer-me-with-html（钉住 5bebfd3）。
+  STE 原则源自 ASD-STE100；中文规则部分改编自 ste-zh（github.com/dualface/ste-zh）。
+  am 的编译器依赖已去掉：规则作为写作 checklist 使用，不再调用 am render。
+
+- scripts/drawio_extract.py、scripts/mermaid_extract.py、scripts/excalidraw_extract.py、
+  scripts/export_svg.py — diagram-design v2.6.68 同名脚本逐字 vendor（MIT，同上署名）。
+  用途：既有图导入的「抽取不渲染」与静态 SVG 导出。
+  export_svg.py 与 2.6.68 有一处不同：输出会落到源文件上时拒绝并退出 2，不覆盖源文件
+  （做法取自上游提交 f844175，该提交的其余改动没有带入）。另外三个逐字未改。
+
+## 改写为自有（MIT 底，署名同上）
+
+- gates/geometry.py — 以 diagram-design 的 scripts/verify-geometry.py 为底改写：
+  CJK 遮罩窗口抬到 24px、比较次数显式报告（0 次=规则不适用）、遮罩 vs 连接线、
+  图表型 NO APPLICABLE OBJECTS、多图按 <svg> 拆分、可选 --render 实测。
+- gates/selfcontained.py — 以 diagram-design 的 skills/diagram-design/scripts/self_check.py
+  单文件安全与 a11y 契约部分为底改写。
+- gates/_browser.py、gates/contrast.py、gates/fontload.py、gates/prose-budget.py — 自有实现。
+- references/type-index.md — 对 diagram-design SKILL.md §3 选型表的自有蒸馏（MIT 材料衍生）。
+
+## 退役（不再依赖、不留 adapter）
+
+- archify（tt-a1i/archify，MIT）：交互查看器运行时整个剔除；交互阅读由
+  FoldRender 画布（foldrender canvas）覆盖。archify-env.sh / archify-page.mjs 删除。
+- answer-me-with-html 编译器（MIT）：STE 规则吸收后不再调用；amwh-env.sh 删除。
+- drawio-skill：降级为 .drawio 格式互通工具，不再是画图入口。
+- diagram-design 插件运行时：静态图不再调用插件；知识已 vendor，门禁已自有。
